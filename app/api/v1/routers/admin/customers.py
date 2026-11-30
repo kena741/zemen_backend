@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.admin.requests.customers import (
     ArchiveCustomerRequest,
+    BulkLeadsRequest,
     CreateCustomerRequest,
+    RegisterCustomerRequest,
     SendCustomerPushRequest,
     UpdateCustomerNoteRequest,
 )
@@ -147,6 +149,46 @@ async def create_customer(
         temporary_password=temp_pwd,
         sms=sms,
     )
+
+
+@router.post(
+    "/customers/bulk-leads",
+    operation_id="admin_customers_bulk_leads",
+    summary="Create lead customers without auth accounts",
+)
+async def create_bulk_leads(
+    body: BulkLeadsRequest,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> dict[str, Any]:
+    service, _ = _get_customer_services(db)
+    leads = [
+        {
+            "first_name": item.first_name,
+            "last_name": item.last_name,
+            "phone": item.phone,
+            "signup_source": item.signup_source,
+            "address": item.address,
+            "admin_note": item.admin_note,
+        }
+        for item in body.leads
+    ]
+    return await service.create_bulk_leads(leads, ctx=ctx)
+
+
+@router.post(
+    "/customers/{customer_id}/register",
+    operation_id="admin_customers_register_lead",
+    summary="Promote lead customer to registered auth account",
+)
+async def register_customer(
+    customer_id: UUID,
+    body: RegisterCustomerRequest,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> dict[str, Any]:
+    service, _ = _get_customer_services(db)
+    return await service.register_lead(customer_id, password=body.password, ctx=ctx)
 
 
 @router.get(

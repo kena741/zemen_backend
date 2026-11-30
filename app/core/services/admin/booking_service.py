@@ -477,6 +477,210 @@ class BookingAdminService:
 
         return {"ok": True, "mode": mode, "amount": b.total_amount}
 
+    @staticmethod
+    def _compute_hybrid_settlement(
+        job_total: float,
+        platform_collected: float,
+        cash_to_provider: float | None = None,
+        commission_percent: float | None = None,
+        commission_amount: float | None = None,
+    ) -> dict[str, float] | None:
+        def money(value: float) -> float:
+            return round(value * 100) / 100 if value == value else 0.0  # NaN guard
+
+        job = money(job_total)
+        platform = money(platform_collected)
+        if not (job > 0) or platform < 0 or platform > job + 0.009:
+            return None
+
+        cash = (
+            money(cash_to_provider)
+            if cash_to_provider is not None
+            else money(job - platform)
+        )
+        if abs(platform + cash - job) > 0.02:
+            return None
+
+        if commission_amount is not None:
+            fee = max(0.0, money(commission_amount))
+            percent = money((fee / job) * 100) if job > 0 else 0.0
+        else:
+            percent = max(0.0, min(100.0, money(commission_percent if commission_percent is not None else 10.0)))
+            fee = money(job * (percent / 100.0))
+
+        if fee > platform + 0.009:
+            return None
+
+        return {
+            "jobTotal": job,
+            "platformCollected": platform,
+            "cashToProvider": cash,
+            "commissionFee": fee,
+            "walletCredit": money(platform - fee),
+            "commissionPercent": percent,
+        }
+
+    async def settle_payment(
+        self,
+        booking_id: UUID,
+        *,
+        job_total: float,
+        platform_collected: float,
+        cash_to_provider: float | None = None,
+        commission_percent: float | None = None,
+        commission_amount: float | None = None,
+        complete_job: bool = False,
+        replace_existing_payout: bool = False,
+        ctx: AdminContext | None = None,
+    ) -> dict[str, Any]:
+        settlement = self._compute_hybrid_settlement(
+            job_total=job_total,
+            platform_collected=platform_collected,
+            cash_to_provider=cash_to_provider,
+            commission_percent=commission_percent,
+            commission_amount=commission_amount,
+        )
+        if not settlement:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Invalid settlement. Check job total, platform collected, "
+                    "cash to provider, and commission."
+                ),
+            )
+
+        booking = await self.get_booking(booking_id)
+        if not booking.customer_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Booking has no customer",
+            )
+
+        payment_id = uuid4()
+        self.booking_repo.session.add(
+            Payment(
+                id=payment_id,
+                booking_id=booking_id,
+                customer_id=booking.customer_id,
+                amount=Decimal(str(settlement["platformCollected"])),
+                status="payment_completed",
+                payment_method="chapa",
+                provider="chapa",
+                provider_ref=str(payment_id),
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+
+        updated = await self.booking_repo.apply_settlement(
+            booking_id,
+            job_total=settlement["jobTotal"],
+            platform_collected=settlement["platformCollected"],
+            commission_fee=settlement["commissionFee"],
+            payment_id=payment_id,
+            complete=complete_job and (booking.status or "").lower() != "completed",
+        )
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+        next_status = (updated.status or booking.status or "").strip().lower()
+        if complete_job and next_status != "completed":
+            next_status = "completed"
+
+        payout: dict[str, Any] = {"skipped": True, "reason": "not_completed"}
+        now = datetime.now(timezone.utc)
+
+        if replace_existing_payout:
+            existing = await self.booking_repo.get_wallet_ledger_for_booking(booking_id)
+            for item in existing:
+                if item.is_credit and (item.type or "") in ("booking_payout", "payout"):
+                    amount = abs(float(item.amount or 0))
+                    if amount <= 0:
+                        continue
+                    prov = await self.provider_repo.get_by_id(booking.provider_id)
+                    if prov:
+                        try:
+                            cur = float(prov.wallet_amount or 0)
+                        except (TypeError, ValueError):
+                            cur = 0.0
+                        await self.provider_repo.update(
+                            booking.provider_id,
+                            {"wallet_amount": str(round(cur - amount, 2))},
+                        )
+                        self.booking_repo.session.add(
+                            WalletTransaction(
+                                id=uuid4(),
+                                user_id=prov.user_id,
+                                provider_id=booking.provider_id,
+                                amount=str(amount),
+                                is_credit=False,
+                                payment_type="clawback",
+                                type="booking_payout_clawback",
+                                transaction_id=str(booking_id),
+                                note=f"Clawback prior payout for booking {booking_id}",
+                                created_date=now,
+                            )
+                        )
+
+        if next_status in ("completed", "service_completion_approved_by_customer"):
+            credit = settlement["walletCredit"]
+            prov = await self.provider_repo.get_by_id(booking.provider_id)
+            if prov and credit > 0:
+                try:
+                    cur_amt = float(prov.wallet_amount or 0.0)
+                except (TypeError, ValueError):
+                    cur_amt = 0.0
+                new_bal = round(cur_amt + credit, 2)
+                await self.provider_repo.update(
+                    booking.provider_id, {"wallet_amount": str(new_bal)}
+                )
+                self.booking_repo.session.add(
+                    WalletTransaction(
+                        id=uuid4(),
+                        user_id=prov.user_id,
+                        provider_id=booking.provider_id,
+                        amount=str(credit),
+                        is_credit=True,
+                        payment_type="payout",
+                        type="booking_payout",
+                        transaction_id=str(booking_id),
+                        note=(
+                            f"Hybrid settlement payout for booking {booking_id} "
+                            f"(Commission: {settlement['commissionFee']} ETB)"
+                        ),
+                        created_date=now,
+                    )
+                )
+                payout = {"skipped": False, "amount": credit, "walletAmount": new_bal}
+            elif credit <= 0:
+                payout = {"skipped": True, "reason": "zero_wallet_credit"}
+            else:
+                payout = {"skipped": True, "reason": "provider_missing"}
+
+        await self.audit_service.log_action(
+            action="settle_payment",
+            resource_type="booking",
+            resource_id=str(booking_id),
+            summary=(
+                f"Settled booking hybrid payment (platform ETB {settlement['platformCollected']:.2f}, "
+                f"wallet ETB {settlement['walletCredit']:.2f})"
+            ),
+            ctx=ctx,
+            metadata={"settlement": settlement, "payout": payout, "status": next_status},
+        )
+
+        return {
+            "ok": True,
+            "settlement": {
+                "jobTotal": settlement["jobTotal"],
+                "platformCollected": settlement["platformCollected"],
+                "cashToProvider": settlement["cashToProvider"],
+                "commissionFee": settlement["commissionFee"],
+                "walletCredit": settlement["walletCredit"],
+            },
+            "payout": payout,
+            "status": next_status or str(booking.status or ""),
+        }
+
     async def get_wallet_ledger(
         self, booking_id: UUID
     ) -> list[BookingWalletLedgerItemDomain]:

@@ -221,6 +221,38 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         )
         return bool(del_b.rowcount and del_b.rowcount > 0)
 
+    async def apply_settlement(
+        self,
+        booking_id: UUID,
+        *,
+        job_total: float,
+        platform_collected: float,
+        commission_fee: float,
+        payment_id: UUID | None = None,
+        complete: bool = False,
+    ) -> BookedService | None:
+        values: dict[str, Any] = {
+            "price": Decimal(str(job_total)),
+            "sub_total": Decimal(str(job_total)),
+            "total_amount": Decimal(str(platform_collected)),
+            "admin_commission": Decimal(str(commission_fee)),
+            "payment_status": "payment_completed",
+            "payment_completed": True,
+            "payment_type": "chapa",
+        }
+        if payment_id is not None:
+            values["payment_id"] = payment_id
+        if complete:
+            values["status"] = "completed"
+        stmt = (
+            update(self.model)
+            .where(self.model.id == booking_id)
+            .values(**values)
+            .returning(self.model)
+        )
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
     async def mark_payment_completed(
         self,
         booking_id: UUID,

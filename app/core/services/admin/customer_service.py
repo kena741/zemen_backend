@@ -15,6 +15,8 @@ from app.core.auth.hashing import hash_password
 from app.core.notifications.fcm import FCMService, get_fcm_service
 from app.core.security.admin_deps import AdminContext
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.sms.provider import get_sms_provider
+from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.customer import (
     CustomerDomain,
     CustomerJobRequestItemDomain,
@@ -26,6 +28,23 @@ from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.models.booking import BookedService
 from app.persistence.sqlalchemy.models.identity import Customer, Provider
 from app.persistence.sqlalchemy.models.users import User
+
+
+def _local_ethiopian_phone(phone: str) -> str | None:
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) == 9 and digits.startswith("9"):
+        return digits
+    if len(digits) == 10 and digits.startswith("09"):
+        return digits[1:]
+    if len(digits) == 12 and digits.startswith("251") and digits[3] == "9":
+        return digits[3:]
+    if len(digits) == 13 and digits.startswith("2510") and digits[4] == "9":
+        return digits[4:]
+    return None
+
+
+def _phone_login_email(local9: str) -> str:
+    return f"251{local9}@phone.zemen.app"
 
 
 def _generate_slug(base: str) -> str:
@@ -361,4 +380,223 @@ class CustomerAdminService:
             ctx=ctx,
         )
         return res
+
+    async def create_bulk_leads(
+        self,
+        leads: list[dict[str, Any]],
+        ctx: AdminContext | None = None,
+    ) -> dict[str, Any]:
+        if not leads:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="leads array is required")
+        if len(leads) > 100:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="At most 100 leads per request",
+            )
+
+        created: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        now = datetime.now(timezone.utc)
+
+        for index, lead in enumerate(leads):
+            first_name = str(lead.get("first_name") or "").strip()
+            last_name = str(lead.get("last_name") or "").strip()
+            phone_raw = str(lead.get("phone") or "").strip()
+            signup_source = str(lead.get("signup_source") or "").strip() or None
+            address = lead.get("address")
+            admin_note = str(lead.get("admin_note") or "").strip() or None
+
+            if not first_name:
+                failed.append({"index": index, "error": "first_name is required"})
+                continue
+            if not phone_raw:
+                failed.append({"index": index, "error": "phone is required"})
+                continue
+
+            local_phone = _local_ethiopian_phone(phone_raw)
+            if not local_phone:
+                failed.append({"index": index, "phone": phone_raw, "error": "Invalid Ethiopian phone number"})
+                continue
+
+            existing = await self.customer_repo.get_by_phone(local_phone)
+            if existing:
+                failed.append(
+                    {
+                        "index": index,
+                        "phone": local_phone,
+                        "error": "A customer with this phone already exists",
+                    }
+                )
+                continue
+
+            email = _phone_login_email(local_phone)
+            existing_email = await self.customer_repo.get_by_email(email)
+            if existing_email:
+                failed.append(
+                    {
+                        "index": index,
+                        "phone": local_phone,
+                        "error": "A customer with this phone/email already exists",
+                    }
+                )
+                continue
+
+            customer_id = uuid4()
+            entity = Customer(
+                id=customer_id,
+                user_id=None,
+                first_name=first_name,
+                last_name=last_name,
+                email=email,
+                phone=local_phone,
+                country_code="+251",
+                wallet_amount=Decimal("0.0"),
+                signup_source=signup_source,
+                address=address,
+                admin_note=admin_note,
+                active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            domain = await self.customer_repo.create(entity)
+            created.append(
+                {
+                    "id": str(domain.id),
+                    "user_id": None,
+                    "first_name": domain.first_name,
+                    "last_name": domain.last_name,
+                    "email": domain.email,
+                    "phone": domain.phone,
+                    "country_code": domain.country_code,
+                    "signup_source": domain.signup_source,
+                    "address": domain.address,
+                    "admin_note": domain.admin_note,
+                    "created_at": domain.created_at.isoformat() if domain.created_at else None,
+                }
+            )
+
+        if created:
+            await self.audit_service.log_action(
+                action="customers.bulk_leads_create",
+                resource_type="customer",
+                resource_id=",".join(c["id"] for c in created)[:200],
+                summary=f"Created {len(created)} lead customer(s)"
+                + (f" ({len(failed)} failed)" if failed else ""),
+                ctx=ctx,
+                metadata={
+                    "created_count": len(created),
+                    "failed_count": len(failed),
+                    "created_ids": [c["id"] for c in created],
+                },
+            )
+
+        return {"created": created, "failed": failed, "ok": len(failed) == 0}
+
+    async def register_lead(
+        self,
+        customer_id: UUID,
+        password: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> dict[str, Any]:
+        customer, _ = await self.get_customer(customer_id)
+        if customer.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Customer is already registered",
+            )
+        first_name = (customer.first_name or "").strip()
+        if not first_name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Customer first_name is required to register",
+            )
+        phone_raw = (customer.phone or "").strip()
+        if not phone_raw:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Customer phone is required to send login SMS",
+            )
+
+        local_phone = _local_ethiopian_phone(phone_raw) or _local_ethiopian_phone(
+            normalize_ethiopian_phone(phone_raw)
+        )
+        if not local_phone:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Ethiopian phone number",
+            )
+
+        email = (customer.email or "").strip().lower() or _phone_login_email(local_phone)
+        temp_pwd = (password or "").strip() or _generate_temp_password()
+        if len(temp_pwd) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="password must be at least 6 characters",
+            )
+
+        user_id = uuid4()
+        now = datetime.now(timezone.utc)
+        recipient = normalize_ethiopian_phone(local_phone)
+        self.customer_repo.session.add(
+            User(
+                id=user_id,
+                email=email,
+                phone=recipient,
+                hashed_password=hash_password(temp_pwd),
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+        updated = await self.customer_repo.update_customer(
+            customer_id,
+            {
+                "user_id": user_id,
+                "email": email,
+                "phone": local_phone,
+                "country_code": customer.country_code or "+251",
+                "login_type": "email",
+            },
+        )
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+
+        sms_message = (
+            f"ሰላም {first_name}! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
+            f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፡ {temp_pwd}"
+        )
+        sent = await get_sms_provider().send_sms(recipient, sms_message)
+        sms_result = (
+            {"sent": True, "recipient": recipient}
+            if sent
+            else {"sent": False, "error": "SMS send failed", "recipient": recipient}
+        )
+
+        await self.audit_service.log_action(
+            action="customers.register",
+            resource_type="customer",
+            resource_id=str(customer_id),
+            summary=f"Registered lead customer {first_name} ({local_phone}) and sent login SMS",
+            ctx=ctx,
+            metadata={"user_id": str(user_id), "sms_sent": sent},
+        )
+
+        return {
+            "data": {
+                "id": str(updated.id),
+                "user_id": str(updated.user_id) if updated.user_id else None,
+                "first_name": updated.first_name,
+                "last_name": updated.last_name,
+                "email": updated.email,
+                "phone": updated.phone,
+                "country_code": updated.country_code,
+                "signup_source": updated.signup_source,
+                "address": updated.address,
+                "admin_note": updated.admin_note,
+                "created_at": updated.created_at.isoformat() if updated.created_at else None,
+            },
+            "temporaryPassword": temp_pwd,
+            "sms": sms_result,
+        }
 

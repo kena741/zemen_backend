@@ -26,6 +26,7 @@ from app.api.v1.schemas.admin.requests.bookings import (
     CreateBookingRequest,
     InitiateBookingPaymentRequest,
     RecollectBookingPaymentRequest,
+    SettleBookingPaymentRequest,
     UpdateBookingNoteRequest,
     UpdateBookingStatusRequest,
     VerifyBookingPaymentRequest,
@@ -353,6 +354,31 @@ async def recollect_payment(
 ) -> dict[str, Any]:
     service = _get_booking_service(db)
     return await service.recollect_payment(booking_id, mode=body.mode, ctx=ctx)
+
+
+@router.post(
+    "/bookings/{booking_id}/settle-payment",
+    operation_id="admin_bookings_settle_payment",
+    summary="Settle hybrid booking payment (platform + cash + commission)",
+)
+async def settle_payment(
+    booking_id: UUID,
+    body: SettleBookingPaymentRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    service = _get_booking_service(db)
+    return await service.settle_payment(
+        booking_id,
+        job_total=body.job_total,
+        platform_collected=body.platform_collected,
+        cash_to_provider=body.cash_to_provider,
+        commission_percent=body.commission_percent,
+        commission_amount=body.commission_amount,
+        complete_job=body.complete_job,
+        replace_existing_payout=body.replace_existing_payout,
+        ctx=ctx,
+    )
 
 
 @router.get(

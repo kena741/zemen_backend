@@ -235,3 +235,30 @@ def test_push_notify_customer_api(api_client, super_admin_context):
         assert res.status_code == 200
         assert res.json()["ok"] is True
         assert res.json()["push"] == {"ok": True}
+
+
+def test_admin_notifications_list_api(api_client, super_admin_context):
+    from types import SimpleNamespace
+
+    notif_id = uuid4()
+    row = SimpleNamespace(
+        id=notif_id,
+        title="New booking",
+        description="Needs review",
+        type="general",
+        is_read=False,
+        recipient_role="admin",
+        created_at=datetime.now(timezone.utc),
+        read_at=None,
+        booking_id=None,
+        action_url="/admin/bookings",
+    )
+
+    db = ApiTestDbSession(scalars_return=[row])
+    client = api_client(admin_context=super_admin_context, db_session=db)
+    res = client.get("/api/v1/admin/notifications?limit=50")
+    assert res.status_code == 200
+    body = res.json()
+    assert isinstance(body, list)
+    assert body[0]["title"] == "New booking"
+    assert body[0]["isRead"] is False

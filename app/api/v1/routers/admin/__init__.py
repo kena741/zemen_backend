@@ -14,6 +14,7 @@ from app.api.v1.routers.admin.documents import router as documents_router
 from app.api.v1.routers.admin.finance import router as finance_router
 from app.api.v1.routers.admin.handymen import router as handymen_router
 from app.api.v1.routers.admin.legacy import router as legacy_admin_router
+from app.api.v1.routers.admin.notifications import router as notifications_router
 from app.api.v1.routers.admin.ops import router as ops_router
 from app.api.v1.routers.admin.providers import router as providers_router
 from app.api.v1.routers.admin.push import router as push_router
@@ -37,6 +38,7 @@ admin_v1_router.include_router(dashboard_router)
 admin_v1_router.include_router(ops_router)
 admin_v1_router.include_router(contact_router)
 admin_v1_router.include_router(handymen_router)
+admin_v1_router.include_router(notifications_router)
 admin_v1_router.include_router(push_router)
 admin_v1_router.include_router(sms_router)
 admin_v1_router.include_router(legacy_admin_router)
@@ -58,6 +60,7 @@ __all__ = [
     "finance_router",
     "handymen_router",
     "legacy_admin_router",
+    "notifications_router",
     "ops_router",
     "providers_router",
     "push_router",

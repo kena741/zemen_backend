@@ -36,6 +36,18 @@ Legacy REST base: `https://rffptyqhqvzrpmyxlwwu.supabase.co/rest/v1/<table>`
 | `wallet_transaction` | `GET /api/v1/wallet/transactions` |
 | `withdrawal_history` | `GET /api/v1/wallet/withdrawals` |
 
+### Telebirr (backend + zemen-web)
+
+zemen-web keeps its Next `/api/pay/telebirr*` routes. This backend also exposes first-class Telebirr:
+
+| Client need | Backend |
+|-------------|---------|
+| Create H5 / miniapp checkout | `POST /api/v1/payments/telebirr/initialize` |
+| Telebirr S2S notify | `POST /api/v1/payments/telebirr/notify` |
+| Confirm + fulfill (wallet / activation / booking / tier / featured) | `POST /api/v1/payments/telebirr/verify` |
+
+Env: `TELEBIRR_*`, `API_PUBLIC_URL` (see `.env.example`). HMAC `skipGatewayVerify` wallet/tier endpoints remain for the existing web bridge.
+
 ### Write parity (Plan 2)
 
 | Mobile / PostgREST | Backend |

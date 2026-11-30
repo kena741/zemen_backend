@@ -91,4 +91,21 @@ class WalletTransactionRepository(BaseRepository[WalletTransaction, EnrichedWall
         res = await self.session.execute(stmt)
         return [self.to_domain(tx) for tx in res.scalars().all()]
 
+    async def find_customer_debit(
+        self,
+        *,
+        transaction_id: str,
+        payment_type: str | None = None,
+    ) -> WalletTransaction | None:
+        """Find a customer wallet debit for a booking/transaction id (optional payment_type)."""
+        clauses = [
+            WalletTransaction.transaction_id == transaction_id,
+            WalletTransaction.type == "customer",
+            WalletTransaction.is_credit.is_(False),
+        ]
+        if payment_type is not None:
+            clauses.append(WalletTransaction.payment_type == payment_type)
+        stmt = select(WalletTransaction).where(*clauses).limit(1)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
 

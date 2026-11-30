@@ -103,6 +103,36 @@ class Settings(BaseSettings):
     CHAPA_WEBHOOK_SECRET: str = ""
     # Shared with Next.js; allows Telebirr-verified tier applies without Chapa.
     PAYMENT_CONFIRM_SECRET: str = ""
+    # Public API base for Telebirr notify URL construction.
+    API_PUBLIC_URL: str = ""
+
+    # Telebirr H5 / SuperApp C2B (env wins over app_settings.payment.telebirr)
+    TELEBIRR_ENVIRONMENT: str = "production"
+    TELEBIRR_FABRIC_APP_ID: str = ""
+    TELEBIRR_MERCHANT_APP_ID: str = ""
+    TELEBIRR_MERCHANT_CODE: str = ""
+    TELEBIRR_APP_SECRET: str = ""
+    TELEBIRR_PRIVATE_KEY: str = ""
+    TELEBIRR_NOTIFY_URL: str = ""
+    # Ethio Telecom often uses a private CA; default false matches web.
+    TELEBIRR_VERIFY_SSL: bool = False
+    # Gateway hosts by Telebirr env (override via .env if Ethio changes endpoints)
+    TELEBIRR_BASE_URL_TEST: str = (
+        "https://developerportal.ethiotelebirr.et:38443/apiaccess/payment/gateway"
+    )
+    TELEBIRR_BASE_URL_PRODUCTION: str = (
+        "https://superapp.ethiomobilemoney.et:38443/apiaccess/payment/gateway"
+    )
+    TELEBIRR_WEB_BASE_URL_TEST: str = (
+        "https://developerportal.ethiotelebirr.et:38443/payment/web/paygate?"
+    )
+    TELEBIRR_WEB_BASE_URL_PRODUCTION: str = (
+        "https://superapp.ethiomobilemoney.et:38443/payment/web/paygate?"
+    )
+    # Optional direct overrides (if set, win over TELEBIRR_*_TEST / *_PRODUCTION)
+    TELEBIRR_BASE_URL: str = ""
+    TELEBIRR_WEB_BASE_URL: str = ""
+
     CHAPA_INITIALIZE_URL: str = "https://api.chapa.co/v1/transaction/initialize"
     CHAPA_VERIFY_URL: str = "https://api.chapa.co/v1/transaction/verify"
     CHAPA_TRANSFERS_URL: str = "https://api.chapa.co/v1/transfers"

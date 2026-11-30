@@ -104,7 +104,7 @@ steps:
           --platform managed \
           --port 8080 \
           --quiet \
-          --set-env-vars "ENVIRONMENT=staging,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true" \
+          --set-env-vars "ENVIRONMENT=staging,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true,TELEBIRR_ENVIRONMENT=production,TELEBIRR_VERIFY_SSL=false" \
           --set-secrets=STAGING_DATABASE_URL=STAGING_DATABASE_URL:latest \
           --set-secrets=STAGING_CHAPA_SECRET_KEY=STAGING_CHAPA_SECRET_KEY:latest \
           --set-secrets=STAGING_CHAPA_WEBHOOK_SECRET=STAGING_CHAPA_WEBHOOK_SECRET:latest \
@@ -113,7 +113,13 @@ steps:
           --set-secrets=STAGING_TELEGRAM_WEBHOOK_SECRET=STAGING_TELEGRAM_WEBHOOK_SECRET:latest \
           --set-secrets=STAGING_TELEGRAM_WEBHOOK_URL=STAGING_TELEGRAM_WEBHOOK_URL:latest \
           --set-secrets=AFRO_SMS_TOKEN=AFRO_SMS_TOKEN:latest \
-          --set-secrets=PAYMENT_CONFIRM_SECRET=PAYMENT_CONFIRM_SECRET:latest
+          --set-secrets=PAYMENT_CONFIRM_SECRET=PAYMENT_CONFIRM_SECRET:latest \
+          --set-secrets=API_PUBLIC_URL=API_PUBLIC_URL:latest \
+          --set-secrets=TELEBIRR_FABRIC_APP_ID=TELEBIRR_FABRIC_APP_ID:latest \
+          --set-secrets=TELEBIRR_MERCHANT_APP_ID=TELEBIRR_MERCHANT_APP_ID:latest \
+          --set-secrets=TELEBIRR_MERCHANT_CODE=TELEBIRR_MERCHANT_CODE:latest \
+          --set-secrets=TELEBIRR_APP_SECRET=TELEBIRR_APP_SECRET:latest \
+          --set-secrets=TELEBIRR_PRIVATE_KEY=TELEBIRR_PRIVATE_KEY:latest
     waitFor: ["build-and-push-image"]
 
 substitutions:

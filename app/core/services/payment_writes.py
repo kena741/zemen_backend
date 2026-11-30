@@ -18,6 +18,8 @@ from app.core.security.deps import AuthContext
 from app.core.services import booking_service, chapa_client, commission, ledger
 from app.core.services.chapa_client import ChapaHttp
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.payment_repo import PaymentRepository
+from app.persistence.repositories.wallet_transaction_repo import WalletTransactionRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.models import (
     BookedService,
@@ -437,6 +439,117 @@ async def pay_booking_with_wallet(
         "bookingId": str(booking.id),
         "newBalance": float(ledger.parse_money(customer.wallet_amount)),
         "amount": ledger.format_provider_wallet(amount),
+        "created": created,
+    }
+
+
+async def finalize_booking_telebirr_payment(
+    db: AsyncSession,
+    *,
+    ctx: AuthContext,
+    booking_id: UUID,
+    tx_ref: str,
+    amount: Decimal,
+    remaining_balance: bool = False,
+    extra_payment: bool = False,
+) -> dict:
+    """Mark booking paid after Telebirr queryOrder success (parity with web telebirrServer)."""
+    booking = await booking_service.get_booking(db, booking_id)
+    if booking is None or not _owns_customer(booking, ctx):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    is_top_up = remaining_balance or extra_payment
+    if booking.payment_completed is True and not is_top_up:
+        return {
+            "status": "success",
+            "purpose": "booking",
+            "tx_ref": tx_ref,
+            "booking_id": str(booking.id),
+            "amount": str(amount),
+            "created": False,
+        }
+
+    customer_id = booking.customer_id or ctx.customer_id
+    paid_amount = amount if amount > 0 else Decimal("0")
+    created = False
+    wallet_tx_repo = WalletTransactionRepository(db)
+    payment_repo = PaymentRepository(db)
+
+    if customer_id is not None and paid_amount > 0:
+        if remaining_balance:
+            note = f"Remaining balance via Telebirr:{tx_ref}"
+        elif extra_payment:
+            note = f"Extra charge via Telebirr:{tx_ref}"
+        else:
+            note = "Service fee paid via Telebirr"
+
+        existing_note = await ledger.find_existing(
+            db,
+            transaction_id=str(booking.id),
+            kind="customer",
+            note=note,
+            is_credit=False,
+        )
+        should_insert = existing_note is None
+        if should_insert and not is_top_up:
+            prior = await wallet_tx_repo.find_customer_debit(
+                transaction_id=str(booking.id),
+                payment_type="telebirr",
+            )
+            if prior is not None:
+                should_insert = False
+
+        if should_insert:
+            _row, created = await ledger.apply_ledger(
+                db,
+                kind="customer",
+                owner_id=customer_id,
+                user_id=booking.customer_user_id or ctx.user_id,
+                amount=paid_amount,
+                is_credit=False,
+                note=note,
+                transaction_id=str(booking.id),
+                payment_type="telebirr",
+            )
+
+    booking.payment_completed = True
+    booking.payment_status = "payment_completed"
+    booking.payment_type = "telebirr"
+    booking.next_cycle_due = False
+    if extra_payment:
+        booking.status = "pending_approval"
+    elif remaining_balance:
+        full = max(
+            Decimal("0"),
+            ledger.parse_money(booking.sub_total)
+            if getattr(booking, "sub_total", None) is not None
+            else ledger.parse_money(booking.total_amount),
+        )
+        if full <= 0:
+            full = paid_amount
+        booking.total_amount = full
+    else:
+        booking.total_amount = paid_amount
+
+    existing_pay = await payment_repo.get_by_provider_ref(tx_ref)
+    if existing_pay is None:
+        pay_customer_id = booking.customer_id or ctx.customer_id or ctx.user_id
+        await payment_repo.create_completed(
+            booking_id=booking.id,
+            customer_id=pay_customer_id,
+            amount=paid_amount,
+            provider_ref=tx_ref,
+            payment_method="telebirr",
+            provider="telebirr",
+        )
+
+    await db.flush()
+    return {
+        "status": "success",
+        "purpose": "booking",
+        "tx_ref": tx_ref,
+        "booking_id": str(booking.id),
+        "amount": str(paid_amount),
         "created": created,
     }
 

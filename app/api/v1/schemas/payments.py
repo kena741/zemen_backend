@@ -100,6 +100,53 @@ class WalletTopupVerifyRequest(MobileApiSchema):
     user_id: UUID | None = Field(default=None, alias="userId")
 
 
+class TelebirrInitializeRequest(MobileApiSchema):
+    amount: float
+    purpose: str = "wallet"
+    return_url: str | None = Field(default=None, alias="returnUrl")
+    return_path: str | None = Field(default=None, alias="returnPath")
+    web_base_url: str | None = Field(default=None, alias="webBaseUrl")
+    mode: str = "h5"
+    provider_id: UUID | None = Field(default=None, alias="providerId")
+    booking_id: UUID | None = Field(default=None, alias="bookingId")
+    service_id: UUID | None = Field(default=None, alias="serviceId")
+    email: str | None = None
+    first_name: str | None = Field(default=None, alias="firstName")
+    last_name: str | None = Field(default=None, alias="lastName")
+    phone_number: str | None = Field(default=None, alias="phoneNumber")
+
+
+class TelebirrInitializeResponse(MobileApiSchema):
+    status: str
+    checkout_url: str = Field(serialization_alias="checkoutUrl")
+    raw_request: str = Field(serialization_alias="rawRequest")
+    tx_ref: str = Field(serialization_alias="txRef")
+    prepay_id: str = Field(serialization_alias="prepayId")
+    merchant_app_id: str = Field(serialization_alias="merchantAppId")
+    merch_code: str = Field(serialization_alias="merchCode")
+    amount: str
+    mode: str = "h5"
+
+
+class TelebirrVerifyRequest(MobileApiSchema):
+    tx_ref: str = Field(alias="txRef")
+    purpose: str = "wallet"
+    amount: float | None = None
+    account_type: str = Field(default="customer", alias="accountType")
+    provider_id: UUID | None = Field(default=None, alias="providerId")
+    booking_id: UUID | None = Field(default=None, alias="bookingId")
+    service_id: UUID | None = Field(default=None, alias="serviceId")
+    tier_max: int | None = Field(default=None, alias="tierMax")
+    remaining_balance: bool = Field(default=False, alias="remainingBalance")
+    extra_payment: bool = Field(default=False, alias="extraPayment")
+
+
+class TelebirrNotifyAck(MobileApiSchema):
+    success: bool
+    message: str
+    merch_order_id: str | None = Field(default=None, serialization_alias="merchOrderId")
+
+
 class PaymentSettingsOut(MobileApiSchema):
     chapa_public_key: str = Field(serialization_alias="chapaPublicKey")
     is_test: bool = Field(serialization_alias="isTest")

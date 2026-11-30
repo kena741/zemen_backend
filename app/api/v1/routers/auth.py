@@ -1,9 +1,8 @@
-"""Mobile Authentication, Session, and OTP endpoints."""
+"""Authentication, Session, and OTP endpoints."""
 
 from __future__ import annotations
 
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,12 +24,10 @@ from app.api.v1.schemas.auth import (
     VerifyOtpRequest,
 )
 from app.core.security.deps import RequireAuth, RequireCustomer
-from app.core.services.mobile_auth_service import MobileAuthService
-from app.domain.auth import CustomerSignupDomain, ProviderSignupDomain
-from app.domain.exceptions import EntityNotFoundError
+from app.core.services.auth_service import AuthService
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.handyman_repo import HandymanRepository
-from app.persistence.repositories.mobile_auth_repo import MobileAuthRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.deps import get_db
 
@@ -38,11 +35,11 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 sms_compat_router = APIRouter(prefix="/sms", tags=["SMS"])
 
 
-def get_mobile_auth_service(
+def get_auth_service(
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> MobileAuthService:
-    return MobileAuthService(
-        auth_repo=MobileAuthRepository(db),
+) -> AuthService:
+    return AuthService(
+        auth_repo=AuthRepository(db),
         customer_repo=CustomerRepository(db),
         provider_repo=ProviderRepository(db),
         handyman_repo=HandymanRepository(db),
@@ -61,33 +58,10 @@ def get_mobile_auth_service(
 )
 async def signup_customer(
     body: CustomerSignupRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
-    domain_cmd = CustomerSignupDomain(
-        email=body.email,
-        password=body.password,
-        first_name=body.first_name,
-        last_name=body.last_name,
-        phone=body.phone,
-        user_name=body.user_name,
-        country_code=body.country_code,
-        address=body.address,
-        login_type=body.login_type,
-        fcm_token=body.fcm_token,
-        profile_pic=body.profile_pic,
-    )
-    session = await service.signup_customer(domain_cmd)
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    session = await service.signup_customer(body.to_domain())
+    return AuthSessionResponse.model_validate(session)
 
 
 @router.post(
@@ -99,34 +73,10 @@ async def signup_customer(
 )
 async def signup_provider(
     body: ProviderSignupRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
-    domain_cmd = ProviderSignupDomain(
-        email=body.email,
-        password=body.password,
-        first_name=body.first_name,
-        last_name=body.last_name,
-        phone=body.phone,
-        user_name=body.user_name,
-        country_code=body.country_code,
-        address=body.address,
-        category_id=body.category_id,
-        profession_id=body.profession_id,
-        fcm_token=body.fcm_token,
-        profile_image=body.profile_image,
-    )
-    session = await service.signup_provider(domain_cmd)
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    session = await service.signup_provider(body.to_domain())
+    return AuthSessionResponse.model_validate(session)
 
 
 # ======================== Login Endpoints ========================
@@ -140,23 +90,14 @@ async def signup_provider(
 )
 async def login(
     body: LoginRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
     session = await service.login(
         identifier=body.email or body.phone or "",
         password=body.password,
+        expected_role=body.role,
     )
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    return AuthSessionResponse.model_validate(session)
 
 
 @router.post(
@@ -166,24 +107,14 @@ async def login(
 )
 async def login_customer(
     body: LoginRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
     session = await service.login(
         identifier=body.email or body.phone or "",
         password=body.password,
         expected_role="customer",
     )
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    return AuthSessionResponse.model_validate(session)
 
 
 @router.post(
@@ -193,24 +124,14 @@ async def login_customer(
 )
 async def login_provider(
     body: LoginRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
     session = await service.login(
         identifier=body.email or body.phone or "",
         password=body.password,
         expected_role="provider",
     )
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    return AuthSessionResponse.model_validate(session)
 
 
 # ======================== Pluggable SMS & OTP ========================
@@ -226,7 +147,7 @@ async def login_provider(
 @sms_compat_router.post("/secure/send-otp", response_model=OtpSendResponse)
 async def send_otp(
     body: SendOtpRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> OtpSendResponse:
     target_phone = body.recipient or body.phone or ""
     verification_id, _ = await service.send_phone_otp(
@@ -251,7 +172,7 @@ async def send_otp(
 @sms_compat_router.post("/secure/verify-otp", response_model=OtpVerifyResponse)
 async def verify_otp(
     body: VerifyOtpRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> OtpVerifyResponse:
     target_phone = body.recipient or body.phone or ""
     await service.verify_phone_otp(
@@ -270,7 +191,7 @@ async def verify_otp(
 @sms_compat_router.post("/send", response_model=SuccessMessageResponse)
 async def send_plain_sms(
     body: PlainSmsRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     await service.send_plain_sms(recipient=body.recipient, message=body.message)
     return SuccessMessageResponse(success=True, message="SMS sent successfully.")
@@ -286,11 +207,9 @@ async def send_plain_sms(
 )
 async def check_phone_for_reset(
     body: CheckPhoneRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
-    user = await service.auth_repo.get_by_phone(body.phone)
-    if not user:
-        raise EntityNotFoundError("User", body.phone)
+    await service.check_phone_registered(body.phone, role=body.role)
     return SuccessMessageResponse(success=True, message="Phone number is registered.")
 
 
@@ -301,13 +220,14 @@ async def check_phone_for_reset(
 )
 async def reset_password_by_phone(
     body: PhoneResetPasswordRequest,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     await service.reset_password_by_phone(
         phone=body.phone,
         code=body.code,
         new_password=body.new_password,
         verification_id=body.verification_id,
+        role=body.role,
     )
     return SuccessMessageResponse(success=True, message="Password reset successfully.")
 
@@ -320,7 +240,7 @@ async def reset_password_by_phone(
 async def change_password(
     body: ChangePasswordRequest,
     ctx: RequireAuth,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     await service.change_password(
         user_id=ctx.user_id,
@@ -356,20 +276,10 @@ async def auth_me(ctx: RequireAuth) -> AuthMeResponse:
 )
 async def restore_session(
     ctx: RequireAuth,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
     session = await service.restore_session(ctx.user_id)
-    return AuthSessionResponse(
-        access_token=session.access_token,
-        refresh_token=session.refresh_token,
-        token_type=session.token_type,
-        expires_in=session.expires_in,
-        roles=session.roles,
-        customer_id=session.customer_id,
-        provider_id=session.provider_id,
-        handyman_id=session.handyman_id,
-        user=session.user,
-    )
+    return AuthSessionResponse.model_validate(session)
 
 
 @router.post(
@@ -379,7 +289,7 @@ async def restore_session(
 )
 async def logout(
     ctx: RequireAuth,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     await service.logout(ctx.user_id)
     return SuccessMessageResponse(success=True, message="Successfully logged out.")
@@ -392,7 +302,7 @@ async def logout(
 )
 async def delete_customer_account(
     ctx: RequireCustomer,
-    service: Annotated[MobileAuthService, Depends(get_mobile_auth_service)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     assert ctx.customer_id is not None
     await service.delete_customer_account(user_id=ctx.user_id, customer_id=ctx.customer_id)

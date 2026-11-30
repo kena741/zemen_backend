@@ -1,12 +1,12 @@
-"""Internal domain models for Authentication, RBAC, and Mobile Sessions."""
+"""Internal domain models for Authentication, RBAC, and Sessions."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,11 @@ class AdminUserDomain:
 
 
 @dataclass
-class MobileUserCredentialsDomain:
+class UserCredentialsDomain:
     """Domain representation of authenticated user credentials."""
 
     id: UUID
+    role: str = "customer"
     email: str | None = None
     phone: str | None = None
     hashed_password: str | None = None
@@ -52,7 +53,7 @@ class MobileUserCredentialsDomain:
 
 @dataclass
 class AuthSessionDomain:
-    """Domain representation of an active mobile user session with linked profiles."""
+    """Domain representation of an active user session with linked profiles."""
 
     user_id: UUID
     access_token: str
@@ -100,14 +101,3 @@ class ProviderSignupDomain:
     profession_id: str | None = None
     fcm_token: str | None = None
     profile_image: str | None = None
-
-
-@dataclass
-class OtpVerificationDomain:
-    """Domain model for OTP session tracking."""
-
-    phone: str
-    verification_id: str
-    code_hash: str
-    expires_at: float
-    verified: bool = False

@@ -3,21 +3,24 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Text, Uuid, func, text
+from sqlalchemy import Boolean, DateTime, Index, Text, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.sqlalchemy.base import Base
 
 
 class User(Base):
-    """Canonical User entity replacing Supabase auth.users."""
+    """Canonical User entity replacing Supabase auth.users, scoped by role."""
 
     __tablename__ = "users"
 
     id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    email: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True, index=True)
+    role: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'customer'"), index=True
+    )
+    email: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
     phone: Mapped[str | None] = mapped_column(Text, nullable=True, unique=False, index=True)
     hashed_password: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -32,6 +35,23 @@ class User(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_users_email_role",
+            func.lower(email),
+            role,
+            unique=True,
+            postgresql_where=text("email IS NOT NULL AND deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_users_phone_role",
+            phone,
+            role,
+            unique=True,
+            postgresql_where=text("phone IS NOT NULL AND deleted_at IS NULL"),
+        ),
     )
 
 

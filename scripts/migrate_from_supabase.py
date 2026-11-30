@@ -21,11 +21,12 @@ import os
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import asyncpg
 import httpx
@@ -163,22 +164,55 @@ def _mask_pg_url(url: str) -> str:
     return clean
 
 
+@dataclass
+class MigrationContext:
+    """Shared state for role-scoped user_id remapping across auth and public tables."""
+
+    customer_user_id_remap: dict[UUID, UUID] = field(default_factory=dict)
+    provider_user_id_remap: dict[UUID, UUID] = field(default_factory=dict)
+
+
+def _clean_email(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    cleaned = val.strip().lower()
+    return cleaned or None
+
+
+def _clean_phone(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    raw = val.strip()
+    if not raw:
+        return None
+    return normalize_ethiopian_phone(raw)
+
+
+def _deterministic_provider_user_id(old_user_id: UUID) -> UUID:
+    """Generate a deterministic UUID for a split provider account."""
+    return uuid5(NAMESPACE_URL, f"zemen:provider:{old_user_id}")
+
+
 def _to_json_str(val: Any) -> Any:
     if val is None or isinstance(val, str):
         return val
     return json.dumps(val)
 
 
-def _transform_service_tier_payment(row: dict[str, Any]) -> dict[str, Any]:
+def _transform_service_tier_payment(row: dict[str, Any], ctx: MigrationContext) -> dict[str, Any]:
     """Map Supabase service_tier_payment rows into the aligned backend schema."""
     to_tier = row.get("to_tier_max")
     chapa_status = row.get("chapa_status")
     created_at = row.get("created_at")
     provider_raw = row.get("provider_id")
+    raw_uid = row.get("user_id")
+    uid = UUID(str(raw_uid)) if raw_uid else None
+    if uid and uid in ctx.provider_user_id_remap:
+        uid = ctx.provider_user_id_remap[uid]
     return {
         "id": row["id"],
         "provider_id": UUID(str(provider_raw)) if provider_raw else None,
-        "user_id": row.get("user_id"),
+        "user_id": uid,
         "from_tier_max": row.get("from_tier_max"),
         "to_tier_max": to_tier,
         "tier_id": int(to_tier) if to_tier is not None else None,
@@ -192,20 +226,38 @@ def _transform_service_tier_payment(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _transform_provider(row: dict[str, Any]) -> dict[str, Any]:
+def _transform_customer(row: dict[str, Any], ctx: MigrationContext) -> dict[str, Any]:
+    """Normalize customer identifiers and apply customer user_id dedup remap."""
+    row["email"] = _clean_email(row.get("email"))
+    if row.get("phone"):
+        row["phone"] = _clean_phone(row["phone"]) or row["phone"]
+    raw_uid = row.get("user_id")
+    if raw_uid is not None:
+        uid = UUID(str(raw_uid))
+        row["user_id"] = ctx.customer_user_id_remap.get(uid, uid)
+    return row
+
+
+def _transform_provider(row: dict[str, Any], ctx: MigrationContext) -> dict[str, Any]:
+    """Normalize provider identifiers and apply split/dedup provider user_id remap."""
     if row.get("verified_subcategory_ids") is None:
         row["verified_subcategory_ids"] = []
     if row.get("socialLinks") is None:
         row["socialLinks"] = {}
+    row["email"] = _clean_email(row.get("email"))
+    if row.get("phoneNumber"):
+        row["phoneNumber"] = _clean_phone(row["phoneNumber"]) or row["phoneNumber"]
+    raw_uid = row.get("user_id")
+    if raw_uid is not None:
+        uid = UUID(str(raw_uid))
+        row["user_id"] = ctx.provider_user_id_remap.get(uid, uid)
     return row
 
 
-def _transform_page_views(row: dict[str, Any]) -> dict[str, Any]:
+def _transform_page_views(row: dict[str, Any], _ctx: MigrationContext) -> dict[str, Any]:
     # Backend stores date_id as TIMESTAMP WITHOUT TIME ZONE
     val = row.get("date_id")
     if val is not None and not hasattr(val, "hour"):
-        from datetime import datetime
-
         row["date_id"] = datetime(val.year, val.month, val.day)
     if "view_count" not in row:
         row["view_count"] = row.get("count") or 0
@@ -214,7 +266,7 @@ def _transform_page_views(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _transform_contact_messages(row: dict[str, Any]) -> dict[str, Any]:
+def _transform_contact_messages(row: dict[str, Any], _ctx: MigrationContext) -> dict[str, Any]:
     """Split Supabase contact_messages.name into staging first_name / last_name."""
     full_name = (row.get("name") or "").strip()
     if full_name:
@@ -227,9 +279,10 @@ def _transform_contact_messages(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-ROW_TRANSFORMS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
-    "service_tier_payment": _transform_service_tier_payment,
+ROW_TRANSFORMS: dict[str, Callable[[dict[str, Any], MigrationContext], dict[str, Any]]] = {
+    "customer": _transform_customer,
     "provider": _transform_provider,
+    "service_tier_payment": _transform_service_tier_payment,
     "page_views": _transform_page_views,
     "contact_messages": _transform_contact_messages,
 }
@@ -447,20 +500,162 @@ async def _upsert_batch(
     return total
 
 
-async def _fetch_profile_phones(src_conn: asyncpg.Connection) -> dict[UUID, str]:
-    """Build user_id -> normalized phone map from customer and provider tables."""
-    phone_map: dict[UUID, str] = {}
-    for query in (
-        'SELECT user_id, phone FROM "public"."customer" WHERE user_id IS NOT NULL AND phone IS NOT NULL',
-        'SELECT user_id, "phoneNumber" AS phone FROM "public"."provider" WHERE user_id IS NOT NULL AND "phoneNumber" IS NOT NULL',
-    ):
-        rows = await src_conn.fetch(query)
-        for r in rows:
-            uid = r["user_id"]
-            raw_phone = (r["phone"] or "").strip()
-            if uid and raw_phone and uid not in phone_map:
-                phone_map[uid] = normalize_ethiopian_phone(raw_phone)
-    return phone_map
+async def _fetch_profile_contacts(
+    src_conn: asyncpg.Connection,
+) -> tuple[dict[UUID, tuple[str | None, str | None]], dict[UUID, tuple[str | None, str | None]]]:
+    """Build role-specific user_id -> (email, normalized_phone) maps from customer and provider."""
+    customer_contacts: dict[UUID, tuple[str | None, str | None]] = {}
+    provider_contacts: dict[UUID, tuple[str | None, str | None]] = {}
+
+    cust_rows = await src_conn.fetch(
+        'SELECT user_id, email, phone FROM "public"."customer" '
+        'WHERE user_id IS NOT NULL ORDER BY archived_at IS NOT NULL ASC, created_at DESC'
+    )
+    for r in cust_rows:
+        uid = r["user_id"]
+        if uid not in customer_contacts:
+            customer_contacts[uid] = (_clean_email(r["email"]), _clean_phone(r["phone"]))
+
+    prov_rows = await src_conn.fetch(
+        'SELECT user_id, email, "phoneNumber" AS phone FROM "public"."provider" '
+        'WHERE user_id IS NOT NULL ORDER BY archived_at IS NOT NULL ASC, "createdAt" DESC'
+    )
+    for r in prov_rows:
+        uid = r["user_id"]
+        if uid not in provider_contacts:
+            provider_contacts[uid] = (_clean_email(r["email"]), _clean_phone(r["phone"]))
+
+    return customer_contacts, provider_contacts
+
+
+def _build_role_scoped_users(
+    raw_users: list[dict[str, Any]],
+    customer_contacts: dict[UUID, tuple[str | None, str | None]],
+    provider_contacts: dict[UUID, tuple[str | None, str | None]],
+    orphan_auth_policy: str,
+    ctx: MigrationContext,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Split shared auth.users by role, clean identifiers, and deduplicate within each role."""
+    stats = {
+        "customer_only": 0,
+        "provider_only": 0,
+        "split_shared": 0,
+        "orphans_skipped": 0,
+        "orphans_migrated": 0,
+        "backfilled_phone": 0,
+        "backfilled_email": 0,
+        "duplicates_merged": 0,
+    }
+
+    expanded: list[tuple[dict[str, Any], UUID | None]] = []
+    for u in raw_users:
+        uid: UUID = u["id"]
+        base_email = _clean_email(u.get("email"))
+        base_phone = _clean_phone(u.get("phone"))
+        has_cust = uid in customer_contacts
+        has_prov = uid in provider_contacts
+
+        def _make_role_row(
+            target_id: UUID,
+            role: str,
+            contact: tuple[str | None, str | None] | None,
+        ) -> dict[str, Any]:
+            email = base_email
+            phone = base_phone
+            if contact:
+                c_email, c_phone = contact
+                if not email and c_email:
+                    email = c_email
+                    stats["backfilled_email"] += 1
+                if not phone and c_phone:
+                    phone = c_phone
+                    stats["backfilled_phone"] += 1
+            row = dict(u)
+            row["id"] = target_id
+            row["role"] = role
+            row["email"] = email
+            row["phone"] = phone
+            return row
+
+        if has_cust and has_prov:
+            stats["split_shared"] += 1
+            expanded.append((_make_role_row(uid, "customer", customer_contacts[uid]), None))
+            new_prov_uid = _deterministic_provider_user_id(uid)
+            ctx.provider_user_id_remap[uid] = new_prov_uid
+            expanded.append((_make_role_row(new_prov_uid, "provider", provider_contacts[uid]), uid))
+        elif has_cust:
+            stats["customer_only"] += 1
+            expanded.append((_make_role_row(uid, "customer", customer_contacts[uid]), None))
+        elif has_prov:
+            stats["provider_only"] += 1
+            expanded.append((_make_role_row(uid, "provider", provider_contacts[uid]), None))
+        else:
+            if orphan_auth_policy == "skip":
+                stats["orphans_skipped"] += 1
+                continue
+            stats["orphans_migrated"] += 1
+            expanded.append((_make_role_row(uid, "customer", None), None))
+
+    # Deduplicate active users within the same (email, role) and (phone, role)
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+
+    def _priority(item: tuple[dict[str, Any], UUID | None]) -> tuple[Any, ...]:
+        row = item[0]
+        return (
+            1 if row.get("is_active") else 0,
+            1 if row.get("hashed_password") else 0,
+            row.get("last_sign_in_at") or epoch,
+            row.get("created_at") or epoch,
+        )
+
+    expanded.sort(key=_priority, reverse=True)
+
+    seen_email_role: dict[tuple[str, str], dict[str, Any]] = {}
+    seen_phone_role: dict[tuple[str, str], dict[str, Any]] = {}
+    final_users: list[dict[str, Any]] = []
+
+    for row, original_shared_uid in expanded:
+        role = row["role"]
+        email = row.get("email")
+        phone = row.get("phone")
+        is_deleted = row.get("deleted_at") is not None
+
+        if is_deleted:
+            final_users.append(row)
+            continue
+
+        winner: dict[str, Any] | None = None
+        if email and (email, role) in seen_email_role:
+            winner = seen_email_role[(email, role)]
+        elif phone and (phone, role) in seen_phone_role:
+            winner = seen_phone_role[(phone, role)]
+
+        if winner is not None:
+            stats["duplicates_merged"] += 1
+            if not winner.get("email") and email and (email, role) not in seen_email_role:
+                winner["email"] = email
+                seen_email_role[(email, role)] = winner
+            if not winner.get("phone") and phone and (phone, role) not in seen_phone_role:
+                winner["phone"] = phone
+                seen_phone_role[(phone, role)] = winner
+
+            remap = (
+                ctx.customer_user_id_remap
+                if role == "customer"
+                else ctx.provider_user_id_remap
+            )
+            remap[row["id"]] = winner["id"]
+            if original_shared_uid is not None:
+                remap[original_shared_uid] = winner["id"]
+            continue
+
+        if email:
+            seen_email_role[(email, role)] = row
+        if phone:
+            seen_phone_role[(phone, role)] = row
+        final_users.append(row)
+
+    return final_users, stats
 
 
 async def migrate_auth_users(
@@ -470,12 +665,14 @@ async def migrate_auth_users(
     dry_run: bool,
     on_conflict: str,
     batch_size: int,
+    orphan_auth_policy: str,
+    ctx: MigrationContext,
 ) -> tuple[int, int, int]:
-    """Migrate auth.users -> public.users. Returns (source_count, before_count, after_count)."""
-    users: list[dict[str, Any]]
+    """Migrate auth.users -> public.users (role-scoped). Returns (source_count, before_count, after_count)."""
+    raw_users: list[dict[str, Any]]
     try:
-        users = await _fetch_auth_users_via_db(src_conn)
-        logger.info("[auth.users -> users] fetched %d users via Postgres", len(users))
+        raw_users = await _fetch_auth_users_via_db(src_conn)
+        logger.info("[auth.users -> users] fetched %d users via Postgres", len(raw_users))
     except asyncpg.InsufficientPrivilegeError:
         supa_url = env.get("SUPABASE_URL", "")
         service_key = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -484,23 +681,34 @@ async def migrate_auth_users(
                 "Source DB user lacks SELECT on auth.users and SUPABASE_SERVICE_ROLE_KEY is not set. "
                 "Provide a privileged --source URL, set SUPABASE_SERVICE_ROLE_KEY, or pass --skip-auth."
             )
-        users = _fetch_auth_users_via_api(supa_url, service_key)
+        raw_users = _fetch_auth_users_via_api(supa_url, service_key)
         logger.warning(
             "[auth.users -> users] fetched %d users via Auth Admin API (hashed_password is NULL)",
-            len(users),
+            len(raw_users),
         )
 
-    # Backfill users.phone from customer/provider when auth.users.phone is NULL
-    profile_phones = await _fetch_profile_phones(src_conn)
-    backfilled = 0
-    for u in users:
-        if not u.get("phone"):
-            fallback_phone = profile_phones.get(u["id"])
-            if fallback_phone:
-                u["phone"] = fallback_phone
-                backfilled += 1
-    if backfilled:
-        logger.info("[auth.users -> users] backfilled phone from profiles for %d users", backfilled)
+    customer_contacts, provider_contacts = await _fetch_profile_contacts(src_conn)
+    users, stats = _build_role_scoped_users(
+        raw_users=raw_users,
+        customer_contacts=customer_contacts,
+        provider_contacts=provider_contacts,
+        orphan_auth_policy=orphan_auth_policy,
+        ctx=ctx,
+    )
+    logger.info(
+        "[auth.users -> users] classification: customer_only=%d provider_only=%d split_shared=%d "
+        "orphans_skipped=%d orphans_migrated=%d backfilled_phone=%d backfilled_email=%d duplicates_merged=%d "
+        "-> prepared=%d",
+        stats["customer_only"],
+        stats["provider_only"],
+        stats["split_shared"],
+        stats["orphans_skipped"],
+        stats["orphans_migrated"],
+        stats["backfilled_phone"],
+        stats["backfilled_email"],
+        stats["duplicates_merged"],
+        len(users),
+    )
 
     if dry_run or dst_conn is None:
         return len(users), 0, 0
@@ -509,6 +717,7 @@ async def migrate_auth_users(
     dst_cols = await _get_table_columns(dst_conn, "public", "users")
     cols = [
         "id",
+        "role",
         "email",
         "phone",
         "hashed_password",
@@ -526,7 +735,7 @@ async def migrate_auth_users(
         await _upsert_batch(dst_conn, "users", cols, ["id"], dst_cols, users, on_conflict, batch_size)
     after_count = int(await dst_conn.fetchval('SELECT count(*) FROM "users"'))
     logger.info(
-        "[auth.users -> users] done: source=%d before=%d inserted=%d after=%d",
+        "[auth.users -> users] done: prepared=%d before=%d inserted=%d after=%d",
         len(users),
         before_count,
         after_count - before_count,
@@ -542,6 +751,7 @@ async def migrate_public_table(
     dry_run: bool,
     on_conflict: str,
     batch_size: int,
+    ctx: MigrationContext,
 ) -> tuple[int, int, int]:
     """Migrate one public table. Returns (source_count, before_count, after_count)."""
     src_records = await src_conn.fetch(f'SELECT * FROM "public"."{table}"')
@@ -550,7 +760,7 @@ async def migrate_public_table(
 
     transform = ROW_TRANSFORMS.get(table)
     if transform:
-        rows = [transform(r) for r in rows]
+        rows = [transform(r, ctx) for r in rows]
 
     if dry_run or dst_conn is None:
         return src_count, 0, 0
@@ -604,12 +814,20 @@ async def run_migration(args: argparse.Namespace) -> int:
         # (table_name, source_count, before_count, after_count, elapsed_s, status)
         summary: list[tuple[str, int, int, int, float, str]] = []
         failed_tables: list[str] = []
+        ctx = MigrationContext()
 
         if not args.skip_auth:
             t0 = time.monotonic()
             try:
                 s_cnt, b_cnt, a_cnt = await migrate_auth_users(
-                    src_conn, dst_conn, env, args.dry_run, args.on_conflict, args.batch_size
+                    src_conn,
+                    dst_conn,
+                    env,
+                    args.dry_run,
+                    args.on_conflict,
+                    args.batch_size,
+                    args.orphan_auth_policy,
+                    ctx,
                 )
                 summary.append(("users (auth.users)", s_cnt, b_cnt, a_cnt, time.monotonic() - t0, "ok"))
             except Exception as exc:
@@ -625,7 +843,7 @@ async def run_migration(args: argparse.Namespace) -> int:
             logger.info("[%d/%d] Processing '%s'...", idx, total_tables, table)
             try:
                 s_cnt, b_cnt, a_cnt = await migrate_public_table(
-                    src_conn, dst_conn, table, args.dry_run, args.on_conflict, args.batch_size
+                    src_conn, dst_conn, table, args.dry_run, args.on_conflict, args.batch_size, ctx
                 )
                 elapsed = time.monotonic() - t0
                 summary.append((table, s_cnt, b_cnt, a_cnt, elapsed, "ok"))
@@ -701,6 +919,12 @@ def parse_args() -> argparse.Namespace:
         help="Conflict strategy on id (default: nothing).",
     )
     parser.add_argument("--batch-size", type=int, default=500, help="Insert batch size (default: 500).")
+    parser.add_argument(
+        "--orphan-auth-policy",
+        choices=("skip", "customer"),
+        default="skip",
+        help="How to handle auth.users with no customer or provider profile (default: skip).",
+    )
     return parser.parse_args()
 
 

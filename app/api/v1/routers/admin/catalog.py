@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.schemas.admin import AdminServiceOut
 from app.api.v1.schemas.admin.requests.catalog import (
     ApproveByProviderRequest,
     CreateCategoryRequest,
@@ -28,14 +30,18 @@ from app.api.v1.schemas.admin.responses.catalog import (
     SubCategoryListResponse,
     SubCategorySingleResponse,
 )
+from app.api.v1.schemas.admin_catalog import AdminServiceCreate, AdminServiceWrite
 from app.core.security.admin_deps import AdminContext, require_admin_permission
+from app.core.services import admin_catalog
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.catalog_service import CatalogAdminService
+from app.core.services.admin_catalog import AdminConflict
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
 from app.persistence.repositories.category_repo import CategoryRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.subcategory_repo import SubCategoryRepository
 from app.persistence.sqlalchemy.deps import get_db
+from app.persistence.sqlalchemy.models import Service
 
 router = APIRouter(prefix="/admin", tags=["admin-catalog"])
 
@@ -242,6 +248,60 @@ async def list_services(
         provider_id=provider_id,
     )
     return ServiceListResponse(data=[ServiceItemResponse.model_validate(s) for s in services])
+
+
+async def _get_service_or_404(db: AsyncSession, service_id: UUID) -> Any:
+    row = (
+        await db.execute(select(Service).where(Service.id == service_id).with_for_update())
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found")
+    return row
+
+
+def _conflict(exc: AdminConflict) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
+@router.post(
+    "/services",
+    response_model=AdminServiceOut,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="admin_services_create",
+    summary="Create service (admin)",
+)
+async def create_service(
+    body: AdminServiceCreate,
+    ctx: CanWriteServices,
+    db: Db,
+) -> AdminServiceOut:
+    try:
+        row = await admin_catalog.create_service(db, ctx, body.model_dump())
+    except AdminConflict as exc:
+        raise _conflict(exc) from exc
+    return AdminServiceOut.model_validate(row)
+
+
+@router.patch(
+    "/services/{service_id}",
+    response_model=AdminServiceOut,
+    operation_id="admin_services_update",
+    summary="Update service fields (admin)",
+)
+async def update_service(
+    service_id: UUID,
+    body: AdminServiceWrite,
+    ctx: CanWriteServices,
+    db: Db,
+) -> AdminServiceOut:
+    row = await _get_service_or_404(db, service_id)
+    try:
+        row = await admin_catalog.update_service(
+            db, ctx, row, body.model_dump(exclude_unset=True)
+        )
+    except AdminConflict as exc:
+        raise _conflict(exc) from exc
+    return AdminServiceOut.model_validate(row)
 
 
 @router.post(

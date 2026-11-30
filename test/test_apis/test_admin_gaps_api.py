@@ -262,3 +262,60 @@ def test_admin_notifications_list_api(api_client, super_admin_context):
     assert isinstance(body, list)
     assert body[0]["title"] == "New booking"
     assert body[0]["isRead"] is False
+
+
+def test_admin_services_create_api(api_client, super_admin_context):
+    provider_id = uuid4()
+    category_id = uuid4()
+    sub_category_id = uuid4()
+    created = MagicMock()
+    created.id = uuid4()
+    created.provider_id = provider_id
+    created.service_name = "Plumbing"
+    created.description = "Fix pipes"
+    created.address = "Bole"
+    created.category_id = category_id
+    created.category_model = {"id": str(category_id), "name": "Home"}
+    created.sub_category_id = sub_category_id
+    created.sub_category_model = {"id": str(sub_category_id), "name": "Plumber"}
+    created.type = "fixed"
+    created.service_location_mode = "onsite"
+    created.price = 100
+    created.discount = None
+    created.pre_payment = False
+    created.pre_payment_percent = None
+    created.service_image = []
+    created.video = None
+    created.location = None
+    created.duration = None
+    created.pricing_type = "ONE_TIME"
+    created.billing_interval = None
+    created.billing_interval_count = None
+    created.allows_custom_offer = False
+    created.approved = False
+    created.feature = False
+    created.feature_requested_status = "none"
+    created.is_archived = False
+    created.status = True
+    created.active = True
+    created.created_at = datetime.now(timezone.utc)
+
+    with patch(
+        "app.api.v1.routers.admin.catalog.admin_catalog.create_service",
+        new=AsyncMock(return_value=created),
+    ):
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(
+            "/api/v1/admin/services",
+            json={
+                "provider_id": str(provider_id),
+                "serviceName": "Plumbing",
+                "categoryId": str(category_id),
+                "subCategoryId": str(sub_category_id),
+                "price": 100,
+                "description": "Fix pipes",
+                "address": "Bole",
+            },
+        )
+        assert res.status_code == 201
+        assert res.json()["serviceName"] == "Plumbing"

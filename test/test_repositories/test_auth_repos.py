@@ -1,4 +1,4 @@
-"""Unit tests for MobileAuthRepository and phone normalization persistence."""
+"""Unit tests for AuthRepository and phone normalization persistence."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from uuid import uuid4
 import pytest
 
 from app.core.utils.phone import get_phone_search_variants, normalize_ethiopian_phone
-from app.domain.auth import MobileUserCredentialsDomain
+from app.domain.auth import UserCredentialsDomain
 from app.persistence.repositories.handyman_repo import HandymanRepository
-from app.persistence.repositories.mobile_auth_repo import MobileAuthRepository
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.sqlalchemy.models.identity import Handyman
 from app.persistence.sqlalchemy.models.users import User
 from test.test_repositories.conftest import RepoMockSession
@@ -30,7 +30,7 @@ def test_ethiopian_phone_normalization():
 
 
 @pytest.mark.asyncio
-async def test_mobile_auth_repo_get_by_email():
+async def test_auth_repo_get_by_email():
     user_id = uuid4()
     mock_user = User(
         id=user_id,
@@ -40,7 +40,7 @@ async def test_mobile_auth_repo_get_by_email():
         is_active=True,
     )
     session = RepoMockSession(scalar_one_or_none_value=mock_user)
-    repo = MobileAuthRepository(session)
+    repo = AuthRepository(session)
 
     res = await repo.get_by_email("CUSTOMER@example.com")
     assert res is not None
@@ -49,12 +49,12 @@ async def test_mobile_auth_repo_get_by_email():
 
 
 @pytest.mark.asyncio
-async def test_mobile_auth_repo_create_user():
+async def test_auth_repo_create_user():
     session = RepoMockSession()
-    repo = MobileAuthRepository(session)
+    repo = AuthRepository(session)
 
     user_id = uuid4()
-    domain = MobileUserCredentialsDomain(
+    domain = UserCredentialsDomain(
         id=user_id,
         email="newuser@example.com",
         phone="0911223344",

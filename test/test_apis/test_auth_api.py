@@ -1,23 +1,20 @@
-"""Integration tests for Mobile Authentication and Pluggable SMS OTP endpoints."""
+"""Integration tests for Authentication and Pluggable SMS OTP endpoints."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.api.v1.routers.auth import get_mobile_auth_service
+from app.api.v1.routers.auth import get_auth_service
 from app.core.auth.hashing import hash_password, verify_password
 from app.core.security.deps import AuthContext
-from app.core.services.mobile_auth_service import MobileAuthService
-from app.core.sms.otp_engine import OtpEngine
+from app.core.services.auth_service import AuthService
 from app.core.sms.provider import MockSMSProvider
-from app.domain.auth import AuthSessionDomain, MobileUserCredentialsDomain
+from app.domain.auth import AuthSessionDomain, UserCredentialsDomain
 from app.domain.customer import CustomerDomain
-from app.domain.exceptions import AuthenticationError, EntityConflictError, ValidationError
-from app.domain.provider import ProviderDomain
+from app.domain.exceptions import AuthenticationError
 
 
 @pytest.fixture
@@ -39,7 +36,7 @@ def test_signup_customer_api(api_client, mock_auth_service):
     )
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     payload = {
         "email": "test@example.com",
@@ -67,13 +64,13 @@ def test_login_api_success(api_client, mock_auth_service):
     )
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     payload = {
         "phone": "0911223344",
         "password": "valid_password",
     }
-    response = client.post("/api/v1/auth/login", json=payload)
+    response = client.post("/api/v1/auth/login/customer", json=payload)
     assert response.status_code == 200
     data = response.json()
     assert data["roles"] == ["customer"]
@@ -83,23 +80,23 @@ def test_login_api_failure(api_client, mock_auth_service):
     mock_auth_service.login.side_effect = AuthenticationError("Invalid login credentials.")
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     payload = {
         "phone": "0911223344",
         "password": "wrong_password",
     }
-    response = client.post("/api/v1/auth/login", json=payload)
+    response = client.post("/api/v1/auth/login/customer", json=payload)
     assert response.status_code == 401
     assert "Invalid login credentials" in response.json()["message"]
 
 
 def test_send_otp_endpoints(api_client, mock_auth_service):
     v_id = str(uuid4())
-    mock_auth_service.send_phone_otp.return_value = (v_id, "123456")
+    mock_auth_service.send_phone_otp.return_value = v_id
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     # Test /api/v1/auth/otp/send
     res1 = client.post("/api/v1/auth/otp/send", json={"phone": "0911223344"})
@@ -116,7 +113,7 @@ def test_verify_otp_endpoints(api_client, mock_auth_service):
     mock_auth_service.verify_phone_otp.return_value = True
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     res = client.post("/sms/verify-otp", json={"recipient": "0911223344", "code": "123456"})
     assert res.status_code == 200
@@ -150,7 +147,7 @@ def test_logout_endpoint(api_client, mock_auth_service):
         roles=["customer"],
     )
     client = api_client(auth_context=context)
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: mock_auth_service
+    client.app.dependency_overrides[get_auth_service] = lambda: mock_auth_service
 
     res = client.post("/api/v1/auth/logout")
     assert res.status_code == 200
@@ -162,8 +159,8 @@ def test_forgot_password_workflow_integration(api_client):
     cust_id = uuid4()
     phone = "+251911223344"
 
-    # In-memory user state backed by real MobileAuthService, OtpEngine, and MockSMSProvider
-    user_record = MobileUserCredentialsDomain(
+    # In-memory user state backed by real AuthService and MockSMSProvider
+    user_record = UserCredentialsDomain(
         id=user_id,
         email="customer@example.com",
         phone=phone,
@@ -172,8 +169,8 @@ def test_forgot_password_workflow_integration(api_client):
     )
 
     auth_repo = AsyncMock()
-    auth_repo.get_by_phone.side_effect = lambda p: user_record if p in {phone, "0911223344"} else None
-    auth_repo.get_by_email_or_phone.side_effect = lambda i: user_record if i in {phone, "0911223344", "customer@example.com"} else None
+    auth_repo.get_by_phone.side_effect = lambda p, role=None: user_record if p in {phone, "0911223344"} and role in (None, "customer") else None
+    auth_repo.get_by_email_or_phone.side_effect = lambda i, expected_role=None: user_record if i in {phone, "0911223344", "customer@example.com"} and expected_role == "customer" else None
 
     async def _update_password(uid, new_hash):
         assert uid == user_id
@@ -198,25 +195,23 @@ def test_forgot_password_workflow_integration(api_client):
     handyman_repo.get_by_user_id.return_value = None
 
     sms_provider = MockSMSProvider()
-    otp_engine = OtpEngine()
-    real_service = MobileAuthService(
+    real_service = AuthService(
         auth_repo=auth_repo,
         customer_repo=customer_repo,
         provider_repo=provider_repo,
         handyman_repo=handyman_repo,
         sms_provider=sms_provider,
-        otp_engine=otp_engine,
     )
 
     client = api_client()
-    client.app.dependency_overrides[get_mobile_auth_service] = lambda: real_service
+    client.app.dependency_overrides[get_auth_service] = lambda: real_service
 
     # Step 1: Check unregistered phone -> 404
-    res_unknown = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0999887766"})
+    res_unknown = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0999887766", "role": "customer"})
     assert res_unknown.status_code == 404
 
     # Step 1b: Check registered phone -> 200
-    res_check = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0911223344"})
+    res_check = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0911223344", "role": "customer"})
     assert res_check.status_code == 200
     assert res_check.json()["success"] is True
 
@@ -234,6 +229,7 @@ def test_forgot_password_workflow_integration(api_client):
             "phone": "0911223344",
             "code": "000000",
             "new_password": "NewPassword456",
+            "role": "customer",
             "verification_id": verification_id,
         },
     )
@@ -246,6 +242,7 @@ def test_forgot_password_workflow_integration(api_client):
             "phone": "0911223344",
             "code": otp_code,
             "new_password": "NewPassword456",
+            "role": "customer",
             "verification_id": verification_id,
         },
     )

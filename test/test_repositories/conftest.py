@@ -45,6 +45,9 @@ class RepoMockSession:
     def all(self) -> list[Any]:
         return self.scalars_list
 
+    def first(self) -> Any:
+        return self.scalars_list[0] if self.scalars_list else self.scalar_value
+
 
 @pytest.fixture
 def repo_session() -> RepoMockSession:

@@ -18,13 +18,14 @@ from app.core.security.deps import AuthContext
 from app.core.services import booking_service, chapa_client, commission, ledger
 from app.core.services.chapa_client import ChapaHttp
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.payment_repo import PaymentRepository
+from app.persistence.repositories.wallet_transaction_repo import WalletTransactionRepository
 from app.persistence.sqlalchemy.models import (
     BookedService,
     Customer,
     Payment,
     Provider,
     ProviderPaymentMethod,
-    WalletTransaction,
     WithdrawalHistory,
 )
 
@@ -470,6 +471,8 @@ async def finalize_booking_telebirr_payment(
     customer_id = booking.customer_id or ctx.customer_id
     paid_amount = amount if amount > 0 else Decimal("0")
     created = False
+    wallet_tx_repo = WalletTransactionRepository(db)
+    payment_repo = PaymentRepository(db)
 
     if customer_id is not None and paid_amount > 0:
         if remaining_balance:
@@ -488,18 +491,10 @@ async def finalize_booking_telebirr_payment(
         )
         should_insert = existing_note is None
         if should_insert and not is_top_up:
-            prior = (
-                await db.execute(
-                    select(WalletTransaction)
-                    .where(
-                        WalletTransaction.transaction_id == str(booking.id),
-                        WalletTransaction.type == "customer",
-                        WalletTransaction.payment_type == "telebirr",
-                        WalletTransaction.is_credit.is_(False),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            prior = await wallet_tx_repo.find_customer_debit(
+                transaction_id=str(booking.id),
+                payment_type="telebirr",
+            )
             if prior is not None:
                 should_insert = False
 
@@ -535,22 +530,16 @@ async def finalize_booking_telebirr_payment(
     else:
         booking.total_amount = paid_amount
 
-    existing_pay = await _payment_for_ref(db, tx_ref)
+    existing_pay = await payment_repo.get_by_provider_ref(tx_ref)
     if existing_pay is None:
-        db.add(
-            Payment(
-                id=uuid4(),
-                booking_id=booking.id,
-                customer_id=booking.customer_id or ctx.customer_id or ctx.user_id,
-                amount=paid_amount,
-                currency="ETB",
-                status="payment_completed",
-                payment_method="telebirr",
-                provider="telebirr",
-                provider_ref=tx_ref,
-                created_at=datetime.now(UTC),
-                updated_at=datetime.now(UTC),
-            )
+        pay_customer_id = booking.customer_id or ctx.customer_id or ctx.user_id
+        await payment_repo.create_completed(
+            booking_id=booking.id,
+            customer_id=pay_customer_id,
+            amount=paid_amount,
+            provider_ref=tx_ref,
+            payment_method="telebirr",
+            provider="telebirr",
         )
 
     await db.flush()

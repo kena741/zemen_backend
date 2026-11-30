@@ -1,13 +1,14 @@
-"""Pydantic schemas for Mobile Authentication, OTP, and Session responses."""
+"""Pydantic schemas for Authentication, OTP, and Session responses."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
+from app.domain.auth import CustomerSignupDomain, ProviderSignupDomain
 
 
 class CustomerSignupRequest(MobileApiSchema):
@@ -23,6 +24,9 @@ class CustomerSignupRequest(MobileApiSchema):
     fcm_token: str | None = None
     profile_pic: str | None = None
 
+    def to_domain(self) -> CustomerSignupDomain:
+        return CustomerSignupDomain(**self.model_dump())
+
 
 class ProviderSignupRequest(MobileApiSchema):
     email: str | None = None
@@ -37,6 +41,9 @@ class ProviderSignupRequest(MobileApiSchema):
     profession_id: str | None = None
     fcm_token: str | None = None
     profile_image: str | None = None
+
+    def to_domain(self) -> ProviderSignupDomain:
+        return ProviderSignupDomain(**self.model_dump())
 
 
 class LoginRequest(MobileApiSchema):
@@ -89,8 +96,9 @@ class PlainSmsRequest(MobileApiSchema):
 
 class PhoneResetPasswordRequest(MobileApiSchema):
     phone: str
-    code: str
+    code: str = Field(min_length=1)
     new_password: str = Field(min_length=6)
+    role: Literal["customer", "provider"]
     verification_id: str | None = None
 
 
@@ -101,6 +109,11 @@ class ChangePasswordRequest(MobileApiSchema):
 
 class CheckPhoneRequest(MobileApiSchema):
     phone: str
+    role: Literal["customer", "provider"]
+
+
+class RefreshTokenRequest(MobileApiSchema):
+    refresh_token: str = Field(min_length=1)
 
 
 # ======================== Response Models ========================

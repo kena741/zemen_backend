@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
 from app.config import settings
+from app.core.sms.otp_engine import OtpEngine
 
 logger = logging.getLogger("sms")
 
@@ -24,6 +25,25 @@ class SMSProvider(Protocol):
         """Send a plain text SMS message to the specified recipient."""
         ...
 
+    async def send_challenge(
+        self,
+        recipient: str,
+        code_length: int = 6,
+        ttl_seconds: int = 300,
+        message_prefix: str = "Your verification code is",
+    ) -> dict[str, Any] | None:
+        """Generate and dispatch an OTP challenge, returning provider response with verificationId."""
+        ...
+
+    async def verify_challenge(
+        self,
+        code: str,
+        recipient: str | None = None,
+        verification_id: str | None = None,
+    ) -> bool:
+        """Verify an OTP challenge code against the provider."""
+        ...
+
 
 class MockSMSProvider:
     """Mock SMS provider that logs messages and stores dispatched items in memory for testing."""
@@ -31,6 +51,7 @@ class MockSMSProvider:
     def __init__(self) -> None:
         self.dispatched_messages: list[dict[str, str]] = []
         self.dispatched_otps: list[dict[str, str]] = []
+        self._otp_engine = OtpEngine()
 
     async def send_otp(self, recipient: str, code: str, message_prefix: str = "Your verification code is") -> bool:
         logger.info("[MOCK SMS] OTP to %s: %s %s", recipient, message_prefix, code)
@@ -42,9 +63,38 @@ class MockSMSProvider:
         self.dispatched_messages.append({"recipient": recipient, "message": message})
         return True
 
+    async def send_challenge(
+        self,
+        recipient: str,
+        code_length: int = 6,
+        ttl_seconds: int = 300,
+        message_prefix: str = "Your verification code is",
+    ) -> dict[str, Any] | None:
+        code, verification_id = self._otp_engine.generate_otp(
+            phone=recipient, length=code_length, ttl_seconds=ttl_seconds
+        )
+        await self.send_otp(recipient=recipient, code=code, message_prefix=message_prefix)
+        return {
+            "acknowledge": "success",
+            "response": {"verificationId": verification_id, "code": code},
+        }
+
+    async def verify_challenge(
+        self,
+        code: str,
+        recipient: str | None = None,
+        verification_id: str | None = None,
+    ) -> bool:
+        if not recipient:
+            return False
+        return self._otp_engine.verify_otp(
+            phone=recipient, code=code, verification_id=verification_id
+        )
+
     def clear(self) -> None:
         self.dispatched_messages.clear()
         self.dispatched_otps.clear()
+        self._otp_engine.clear()
 
 
 class GenericExternalSMSProvider:
@@ -59,10 +109,38 @@ class GenericExternalSMSProvider:
         self.gateway_url = gateway_url or getattr(settings, "SMS_GATEWAY_URL", None)
         self.api_key = api_key or getattr(settings, "SMS_API_KEY", None)
         self.sender_id = sender_id or getattr(settings, "SMS_SENDER_ID", "Zemen")
+        self._otp_engine = OtpEngine()
 
     async def send_otp(self, recipient: str, code: str, message_prefix: str = "Your verification code is") -> bool:
         message = f"{message_prefix} {code}"
         return await self.send_sms(recipient, message)
+
+    async def send_challenge(
+        self,
+        recipient: str,
+        code_length: int = 6,
+        ttl_seconds: int = 300,
+        message_prefix: str = "Your verification code is",
+    ) -> dict[str, Any] | None:
+        code, verification_id = self._otp_engine.generate_otp(
+            phone=recipient, length=code_length, ttl_seconds=ttl_seconds
+        )
+        ok = await self.send_otp(recipient=recipient, code=code, message_prefix=message_prefix)
+        if not ok:
+            return None
+        return {"acknowledge": "success", "response": {"verificationId": verification_id}}
+
+    async def verify_challenge(
+        self,
+        code: str,
+        recipient: str | None = None,
+        verification_id: str | None = None,
+    ) -> bool:
+        if not recipient:
+            return False
+        return self._otp_engine.verify_otp(
+            phone=recipient, code=code, verification_id=verification_id
+        )
 
     async def send_sms(self, recipient: str, message: str) -> bool:
         if not self.gateway_url:

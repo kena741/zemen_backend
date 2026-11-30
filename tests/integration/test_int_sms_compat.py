@@ -85,13 +85,24 @@ async def test_sms_secure_send_and_verify_otp(client: AsyncClient, mock_sms: Moc
 
 
 @pytest.mark.asyncio
-async def test_sms_send_plain_message(client: AsyncClient, mock_sms: MockSMSProvider):
-    """POST /sms/send delivers a plain text notification SMS."""
+async def test_sms_send_plain_message_requires_auth(client: AsyncClient, mock_sms: MockSMSProvider):
+    """POST /sms/send rejects unauthenticated callers with 401."""
+    resp = await client.post(
+        "/sms/send",
+        json={"recipient": "+251911998877", "message": "Hello"},
+    )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_sms_send_plain_message(customer_client, mock_sms: MockSMSProvider):
+    """POST /sms/send delivers a plain text notification SMS for authenticated users."""
+    ac, _ = customer_client
     payload = {
         "recipient": "+251911998877",
         "message": "Your booking has been confirmed by the provider.",
     }
-    resp = await client.post("/sms/send", json=payload)
+    resp = await ac.post("/sms/send", json=payload)
     assert resp.status_code == 200
     assert resp.json()["success"] is True
     assert len(mock_sms.dispatched_messages) == 1

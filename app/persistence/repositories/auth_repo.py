@@ -2,28 +2,28 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Select, func, select, update
 
 from app.core.utils.phone import get_phone_search_variants, normalize_ethiopian_phone
-from app.domain.auth import MobileUserCredentialsDomain
+from app.domain.auth import UserCredentialsDomain
 from app.persistence.repositories.base import BaseRepository
 from app.persistence.sqlalchemy.models.identity import Customer, Provider
 from app.persistence.sqlalchemy.models.users import User, UserRefreshToken
 
 
-class MobileAuthRepository(BaseRepository[User, MobileUserCredentialsDomain]):
+class AuthRepository(BaseRepository[User, UserCredentialsDomain]):
     """Async repository managing user persistence and token sessions."""
 
     model = User
 
-    def to_domain(self, entity: User) -> MobileUserCredentialsDomain:
-        return MobileUserCredentialsDomain(
+    def to_domain(self, entity: User) -> UserCredentialsDomain:
+        return UserCredentialsDomain(
             id=entity.id,
+            role=entity.role,
             email=entity.email,
             phone=entity.phone,
             hashed_password=entity.hashed_password,
@@ -32,9 +32,10 @@ class MobileAuthRepository(BaseRepository[User, MobileUserCredentialsDomain]):
             phone_confirmed_at=entity.phone_confirmed_at,
         )
 
-    def to_model(self, domain: MobileUserCredentialsDomain) -> User:
+    def to_model(self, domain: UserCredentialsDomain) -> User:
         return User(
             id=domain.id,
+            role=domain.role,
             email=domain.email.lower() if domain.email else None,
             phone=normalize_ethiopian_phone(domain.phone) if domain.phone else None,
             hashed_password=domain.hashed_password,
@@ -43,24 +44,68 @@ class MobileAuthRepository(BaseRepository[User, MobileUserCredentialsDomain]):
             phone_confirmed_at=domain.phone_confirmed_at,
         )
 
-    async def get_by_email(self, email: str) -> MobileUserCredentialsDomain | None:
-        """Find active user by email (case-insensitive)."""
+    def _email_query(self, email: str, role: str | None = None) -> Select[tuple[User]]:
         clean_email = email.strip().lower()
         stmt = (
             select(User)
             .where(func.lower(User.email) == clean_email)
             .where(User.deleted_at.is_(None))
         )
-        res = await self.session.execute(stmt)
-        user = res.scalar_one_or_none()
-        return self.to_domain(user) if user else None
+        if role is not None:
+            stmt = stmt.where(User.role == role)
+        return stmt.order_by(User.created_at.asc())
 
-    async def get_by_phone(self, phone: str) -> MobileUserCredentialsDomain | None:
-        """Find first active user by phone considering Ethiopian variants."""
+    def _phone_query(self, phone: str, role: str | None = None) -> Select[tuple[User]]:
         variants = get_phone_search_variants(phone)
         stmt = (
             select(User)
             .where(User.phone.in_(variants))
+            .where(User.deleted_at.is_(None))
+        )
+        if role is not None:
+            stmt = stmt.where(User.role == role)
+        return stmt.order_by(User.created_at.asc())
+
+    async def get_by_email(
+        self, email: str, role: str | None = None
+    ) -> UserCredentialsDomain | None:
+        """Find active user by email (case-insensitive), optionally scoped by role."""
+        res = await self.session.execute(self._email_query(email, role=role))
+        user = res.scalars().first()
+        return self.to_domain(user) if user else None
+
+    async def list_by_email(
+        self, email: str, role: str | None = None
+    ) -> list[UserCredentialsDomain]:
+        """Find all active users matching email (case-insensitive), optionally scoped by role."""
+        res = await self.session.execute(self._email_query(email, role=role))
+        return [self.to_domain(u) for u in res.scalars().all()]
+
+    async def get_by_phone(
+        self, phone: str, role: str | None = None
+    ) -> UserCredentialsDomain | None:
+        """Find first active user by phone considering Ethiopian variants, optionally scoped by role."""
+        res = await self.session.execute(self._phone_query(phone, role=role))
+        user = res.scalars().first()
+        return self.to_domain(user) if user else None
+
+    async def list_by_phone(
+        self, phone: str, role: str | None = None
+    ) -> list[UserCredentialsDomain]:
+        """Find all active users matching phone considering Ethiopian variants, optionally scoped by role."""
+        res = await self.session.execute(self._phone_query(phone, role=role))
+        return [self.to_domain(u) for u in res.scalars().all()]
+
+    async def _get_user_by_profile_phone(
+        self, profile_model: type[Customer] | type[Provider], phone_col: Any, phone: str
+    ) -> UserCredentialsDomain | None:
+        """Resolve first active user linked to an unarchived Customer/Provider profile by phone."""
+        variants = get_phone_search_variants(phone)
+        stmt = (
+            select(User)
+            .join(profile_model, profile_model.user_id == User.id)
+            .where(phone_col.in_(variants))
+            .where(profile_model.archived_at.is_(None))
             .where(User.deleted_at.is_(None))
             .order_by(User.created_at.asc())
         )
@@ -68,74 +113,41 @@ class MobileAuthRepository(BaseRepository[User, MobileUserCredentialsDomain]):
         user = res.scalars().first()
         return self.to_domain(user) if user else None
 
-    async def list_by_phone(self, phone: str) -> list[MobileUserCredentialsDomain]:
-        """Find all active users matching phone considering Ethiopian variants."""
-        variants = get_phone_search_variants(phone)
-        stmt = (
-            select(User)
-            .where(User.phone.in_(variants))
-            .where(User.deleted_at.is_(None))
-            .order_by(User.created_at.asc())
-        )
-        res = await self.session.execute(stmt)
-        return [self.to_domain(u) for u in res.scalars().all()]
+    async def get_user_by_customer_phone(self, phone: str) -> UserCredentialsDomain | None:
+        """Resolve active user linked to a Customer profile with matching phone."""
+        return await self._get_user_by_profile_phone(Customer, Customer.phone, phone)
 
-    async def list_users_by_customer_phone(self, phone: str) -> list[MobileUserCredentialsDomain]:
-        """Resolve active users linked to a Customer profile with matching phone."""
-        variants = get_phone_search_variants(phone)
-        stmt = (
-            select(User)
-            .join(Customer, Customer.user_id == User.id)
-            .where(Customer.phone.in_(variants))
-            .where(Customer.archived_at.is_(None))
-            .where(User.deleted_at.is_(None))
-            .order_by(User.created_at.asc())
-        )
-        res = await self.session.execute(stmt)
-        return [self.to_domain(u) for u in res.scalars().all()]
+    async def get_user_by_provider_phone(self, phone: str) -> UserCredentialsDomain | None:
+        """Resolve active user linked to a Provider profile with matching phoneNumber."""
+        return await self._get_user_by_profile_phone(Provider, Provider.phone_number, phone)
 
-    async def list_users_by_provider_phone(self, phone: str) -> list[MobileUserCredentialsDomain]:
-        """Resolve active users linked to a Provider profile with matching phoneNumber."""
-        variants = get_phone_search_variants(phone)
-        stmt = (
-            select(User)
-            .join(Provider, Provider.user_id == User.id)
-            .where(Provider.phone_number.in_(variants))
-            .where(Provider.archived_at.is_(None))
-            .where(User.deleted_at.is_(None))
-            .order_by(User.created_at.asc())
-        )
-        res = await self.session.execute(stmt)
-        return [self.to_domain(u) for u in res.scalars().all()]
-
-    async def get_by_email_or_phone(self, identifier: str) -> MobileUserCredentialsDomain | None:
-        """Find active user by either email or phone."""
-        if "@" in identifier:
-            return await self.get_by_email(identifier)
-        return await self.get_by_phone(identifier)
-
-    async def list_by_email_or_phone(
+    async def get_by_email_or_phone(
         self,
         identifier: str,
-        expected_role: str | None = None,
-    ) -> list[MobileUserCredentialsDomain]:
-        """Resolve candidate users for email or role-scoped phone login."""
-        if "@" in identifier:
-            user = await self.get_by_email(identifier)
-            return [user] if user else []
+        expected_role: str,
+    ) -> UserCredentialsDomain | None:
+        """Resolve unique user for email or phone login, scoped by expected_role."""
+        clean_identifier = identifier.strip()
+        if not clean_identifier:
+            return None
 
-        if expected_role == "customer":
-            users = await self.list_users_by_customer_phone(identifier)
-            return users or await self.list_by_phone(identifier)
-        if expected_role == "provider":
-            users = await self.list_users_by_provider_phone(identifier)
-            return users or await self.list_by_phone(identifier)
-        return await self.list_by_phone(identifier)
+        if "@" in clean_identifier:
+            return await self.get_by_email(clean_identifier, role=expected_role)
+
+        user = await self.get_by_phone(clean_identifier, role=expected_role)
+        if user:
+            return user
+
+        fallback_lookup = {
+            "customer": self.get_user_by_customer_phone,
+            "provider": self.get_user_by_provider_phone,
+        }.get(expected_role)
+        return await fallback_lookup(clean_identifier) if fallback_lookup else None
 
     async def create_user(
         self,
-        domain: MobileUserCredentialsDomain,
-    ) -> MobileUserCredentialsDomain:
+        domain: UserCredentialsDomain,
+    ) -> UserCredentialsDomain:
         """Create a new user record."""
         user = self.to_model(domain)
         self.session.add(user)
@@ -187,6 +199,23 @@ class MobileAuthRepository(BaseRepository[User, MobileUserCredentialsDomain]):
             expires_at=expires_at,
         )
         self.session.add(token_row)
+        await self.session.flush()
+
+    async def get_refresh_token_by_hash(self, token_hash: str) -> UserRefreshToken | None:
+        """Look up a refresh token record by its SHA-256 hash."""
+        stmt = select(UserRefreshToken).where(UserRefreshToken.token_hash == token_hash)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def revoke_refresh_token_by_id(self, token_id: UUID) -> None:
+        """Revoke a single refresh token row (used during token rotation)."""
+        stmt = (
+            update(UserRefreshToken)
+            .where(UserRefreshToken.id == token_id)
+            .where(UserRefreshToken.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+        )
+        await self.session.execute(stmt)
         await self.session.flush()
 
     async def revoke_refresh_tokens(self, user_id: UUID) -> None:

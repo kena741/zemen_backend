@@ -1,98 +1,87 @@
-"""Core business logic service for Mobile Authentication, Pluggable SMS OTP, and Sessions."""
+"""Core business logic service for Authentication, Pluggable SMS OTP, and Sessions."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 from app.config import settings
 from app.core.auth.hashing import hash_password, verify_password
-from app.core.auth.jwt import create_access_token, generate_refresh_token
-from app.core.sms.otp_engine import OtpEngine, get_otp_engine
+from app.core.auth.jwt import create_access_token, generate_refresh_token, hash_refresh_token
 from app.core.sms.provider import SMSProvider, get_sms_provider
 from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.auth import (
     AuthSessionDomain,
     CustomerSignupDomain,
-    MobileUserCredentialsDomain,
     ProviderSignupDomain,
+    UserCredentialsDomain,
 )
 from app.domain.customer import CustomerDomain
 from app.domain.exceptions import (
-    AuthenticationError,
+    AccountInactiveError,
     EntityConflictError,
     EntityNotFoundError,
+    InvalidCredentialsError,
+    InvalidOtpError,
+    InvalidRefreshTokenError,
+    RoleMismatchError,
     ValidationError,
 )
 from app.domain.provider import ProviderDomain
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.handyman_repo import HandymanRepository
-from app.persistence.repositories.mobile_auth_repo import MobileAuthRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 
+logger = logging.getLogger(__name__)
 
-class MobileAuthService:
-    """Service orchestrating mobile user registration, login, OTP dispatch, and tokens."""
+
+class AuthService:
+    """Service orchestrating user registration, login, OTP dispatch, and tokens."""
 
     def __init__(
         self,
-        auth_repo: MobileAuthRepository,
+        auth_repo: AuthRepository,
         customer_repo: CustomerRepository,
         provider_repo: ProviderRepository,
         handyman_repo: HandymanRepository,
         sms_provider: SMSProvider | None = None,
-        otp_engine: OtpEngine | None = None,
     ) -> None:
         self.auth_repo = auth_repo
         self.customer_repo = customer_repo
         self.provider_repo = provider_repo
         self.handyman_repo = handyman_repo
         self.sms_provider = sms_provider or get_sms_provider()
-        self.otp_engine = otp_engine or get_otp_engine()
 
-    async def _resolve_or_create_user_for_signup(
+    async def _create_user_for_signup(
         self,
         email: str | None,
         norm_phone: str,
         password: str,
         target_role: str,
-    ) -> tuple[UUID, list[str]]:
-        """Return (user_id, existing_roles) or create a new User if none exists.
+    ) -> UUID:
+        """Create a role-scoped User for signup.
 
-        Allows an existing Customer to attach a Provider profile (and vice versa)
-        using the same email/phone when they supply their existing password.
+        Under role-scoped uniqueness, the same email or phone may exist
+        for both 'customer' and 'provider' with independent passwords.
         """
-        existing: MobileUserCredentialsDomain | None = None
+        existing: UserCredentialsDomain | None = None
         if email:
-            existing = await self.auth_repo.get_by_email(email)
+            existing = await self.auth_repo.get_by_email(email, role=target_role)
         if not existing:
-            existing = await self.auth_repo.get_by_phone(norm_phone)
+            existing = await self.auth_repo.get_by_phone(norm_phone, role=target_role)
 
         if existing:
-            existing_cust = await self.customer_repo.get_by_user_id(existing.id)
-            existing_prov = await self.provider_repo.get_by_user_id(existing.id)
-            if target_role == "customer" and existing_cust is not None:
-                raise EntityConflictError("A customer account with this email or phone is already registered.")
-            if target_role == "provider" and existing_prov is not None:
-                raise EntityConflictError("A provider account with this email or phone is already registered.")
-
-            if not existing.hashed_password or not verify_password(password, existing.hashed_password):
-                raise EntityConflictError(
-                    "Email or phone is already registered. Use your existing password to add this role."
-                )
-
-            roles: list[str] = []
-            if existing_cust:
-                roles.append("customer")
-            if existing_prov:
-                roles.append("provider")
-            return existing.id, roles
+            raise EntityConflictError(
+                f"A {target_role} account with this email or phone is already registered."
+            )
 
         user_id = uuid4()
-        user_cred = MobileUserCredentialsDomain(
+        user_cred = UserCredentialsDomain(
             id=user_id,
+            role=target_role,
             email=email.lower().strip() if email else None,
             phone=norm_phone,
             hashed_password=hash_password(password),
@@ -100,12 +89,12 @@ class MobileAuthService:
             phone_confirmed_at=datetime.now(timezone.utc),
         )
         await self.auth_repo.create_user(user_cred)
-        return user_id, []
+        return user_id
 
     async def signup_customer(self, command: CustomerSignupDomain) -> AuthSessionDomain:
         """Register a new customer, persist profile, and issue auth tokens."""
         norm_phone = normalize_ethiopian_phone(command.phone)
-        user_id, existing_roles = await self._resolve_or_create_user_for_signup(
+        user_id = await self._create_user_for_signup(
             email=command.email,
             norm_phone=norm_phone,
             password=command.password,
@@ -132,11 +121,10 @@ class MobileAuthService:
         )
         await self.customer_repo.create_customer(customer)
 
-        roles = list(dict.fromkeys([*existing_roles, "customer"]))
-        return await self._issue_session(
+        return await self._create_session(
             user_id=user_id,
             email=command.email,
-            roles=roles,
+            roles=["customer"],
             customer_id=customer_id,
             user_data={
                 "id": str(user_id),
@@ -151,7 +139,7 @@ class MobileAuthService:
     async def signup_provider(self, command: ProviderSignupDomain) -> AuthSessionDomain:
         """Register a new provider, persist profile, and issue auth tokens."""
         norm_phone = normalize_ethiopian_phone(command.phone)
-        user_id, existing_roles = await self._resolve_or_create_user_for_signup(
+        user_id = await self._create_user_for_signup(
             email=command.email,
             norm_phone=norm_phone,
             password=command.password,
@@ -181,11 +169,10 @@ class MobileAuthService:
         )
         await self.provider_repo.create_provider(provider)
 
-        roles = list(dict.fromkeys([*existing_roles, "provider"]))
-        return await self._issue_session(
+        return await self._create_session(
             user_id=user_id,
             email=command.email,
-            roles=roles,
+            roles=["provider"],
             provider_id=provider_id,
             user_data={
                 "id": str(user_id),
@@ -197,48 +184,13 @@ class MobileAuthService:
             },
         )
 
-    async def login(
-        self,
-        identifier: str,
-        password: str,
-        expected_role: str | None = None,
-    ) -> AuthSessionDomain:
-        """Authenticate user by email or role-scoped phone and return linked session."""
-        candidates = await self.auth_repo.list_by_email_or_phone(
-            identifier, expected_role=expected_role
-        )
-        if not isinstance(candidates, list):
-            single = await self.auth_repo.get_by_email_or_phone(identifier)
-            candidates = [single] if single else []
-
-        if not candidates:
-            raise AuthenticationError("Invalid login credentials.")
-
-        matched_user: MobileUserCredentialsDomain | None = None
-        saw_inactive = False
-        for candidate in candidates:
-            if not candidate.hashed_password or not verify_password(password, candidate.hashed_password):
-                continue
-            if not candidate.is_active:
-                saw_inactive = True
-                continue
-            matched_user = candidate
-            break
-
-        if matched_user is None:
-            if saw_inactive:
-                raise AuthenticationError("This account has been deactivated. Please contact support.")
-            raise AuthenticationError("Invalid login credentials.")
-
-        user = matched_user
-
-        # Record sign-in timestamp
-        await self.auth_repo.record_sign_in(user.id)
-
-        # Resolve linked roles and entities
-        customer = await self.customer_repo.get_by_user_id(user.id)
-        provider = await self.provider_repo.get_by_user_id(user.id)
-        handyman = await self.handyman_repo.get_by_user_id(user.id)
+    async def _resolve_roles_and_profiles(
+        self, user_id: UUID
+    ) -> tuple[list[str], Any | None, Any | None, Any | None]:
+        """Load linked customer, provider, and handyman profiles and derive roles."""
+        customer = await self.customer_repo.get_by_user_id(user_id)
+        provider = await self.provider_repo.get_by_user_id(user_id)
+        handyman = await self.handyman_repo.get_by_user_id(user_id)
 
         roles: list[str] = []
         if customer:
@@ -247,14 +199,20 @@ class MobileAuthService:
             roles.append("provider")
         if handyman:
             roles.append("handyman")
-
         if not roles:
             roles = ["authenticated"]
 
-        if expected_role and expected_role not in roles:
-            raise AuthenticationError(f"Account does not possess the required '{expected_role}' role.")
+        return roles, customer, provider, handyman
 
-        user_data = {
+    @staticmethod
+    def _build_login_user_data(
+        user: UserCredentialsDomain,
+        roles: list[str],
+        customer: Any | None,
+        provider: Any | None,
+    ) -> dict[str, Any]:
+        """Assemble the user summary payload returned on login."""
+        user_data: dict[str, Any] = {
             "id": str(user.id),
             "email": user.email,
             "phone": user.phone,
@@ -272,8 +230,34 @@ class MobileAuthService:
                 "name": provider.full_name,
                 "phone": provider.phone_number,
             }
+        return user_data
 
-        return await self._issue_session(
+    async def login(
+        self,
+        identifier: str,
+        password: str,
+        expected_role: str,
+    ) -> AuthSessionDomain:
+        """Authenticate user by email or role-scoped phone and return linked session."""
+        if not identifier.strip():
+            raise InvalidCredentialsError("Email or phone number is required.")
+
+        user = await self.auth_repo.get_by_email_or_phone(
+            identifier, expected_role=expected_role
+        )
+        if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
+            raise InvalidCredentialsError()
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        await self.auth_repo.record_sign_in(user.id)
+
+        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user.id)
+        if expected_role not in roles:
+            raise RoleMismatchError(required_role=expected_role, actual_roles=roles)
+
+        user_data = self._build_login_user_data(user, roles, customer, provider)
+        return await self._create_session(
             user_id=user.id,
             email=user.email,
             roles=roles,
@@ -289,31 +273,21 @@ class MobileAuthService:
         message_prefix: str = "Your verification code is",
         ttl_seconds: int = 300,
         code_length: int = 6,
-    ) -> tuple[str, str]:
-        """Generate a random OTP, record it, and dispatch via the pluggable SMS provider.
-
-        Returns:
-            (verification_id, plain_code)
-        """
+    ) -> str:
+        """Dispatch an OTP challenge via the configured SMS provider and return verification_id."""
         norm_phone = normalize_ethiopian_phone(phone)
-        code, verification_id = self.otp_engine.generate_otp(
-            phone=norm_phone,
-            length=code_length,
-            ttl_seconds=ttl_seconds,
-        )
-
-        success = await self.sms_provider.send_otp(
+        res = await self.sms_provider.send_challenge(
             recipient=norm_phone,
-            code=code,
+            code_length=code_length,
+            ttl_seconds=ttl_seconds,
             message_prefix=message_prefix,
         )
-
-        if not success:
-            logger_msg = f"SMS provider failed to deliver OTP to {norm_phone}"
-            # Don't fail silently if provider explicitly fails
+        if not res or res.get("acknowledge") != "success":
+            logger.warning("SMS provider failed to deliver OTP challenge to %s", norm_phone)
             raise ValidationError("Failed to dispatch SMS verification code. Please try again.")
 
-        return verification_id, code
+        payload = res.get("response") or {}
+        return str(payload.get("verificationId") or payload.get("verification_id") or "")
 
     async def verify_phone_otp(
         self,
@@ -321,15 +295,15 @@ class MobileAuthService:
         code: str,
         verification_id: str | None = None,
     ) -> bool:
-        """Verify the supplied OTP code."""
+        """Verify the supplied OTP code against the SMS provider."""
         norm_phone = normalize_ethiopian_phone(phone)
-        is_valid = self.otp_engine.verify_otp(
-            phone=norm_phone,
+        is_valid = await self.sms_provider.verify_challenge(
             code=code,
+            recipient=norm_phone,
             verification_id=verification_id,
         )
         if not is_valid:
-            raise ValidationError("Invalid or expired verification code.")
+            raise InvalidOtpError()
         return True
 
     async def send_plain_sms(self, recipient: str, message: str) -> bool:
@@ -337,30 +311,36 @@ class MobileAuthService:
         norm_phone = normalize_ethiopian_phone(recipient)
         return await self.sms_provider.send_sms(norm_phone, message)
 
+    async def check_phone_registered(self, phone: str, role: str) -> None:
+        """Ensure a user exists for the given phone number and role."""
+        user = await self.auth_repo.get_by_phone(phone, role=role)
+        if not user:
+            raise EntityNotFoundError("User", phone)
+
     async def reset_password_by_phone(
         self,
         phone: str,
         code: str,
         new_password: str,
+        role: str,
         verification_id: str | None = None,
     ) -> bool:
-        """Verify OTP and update user's password."""
+        """Verify OTP challenge and update the role-scoped user's password."""
         norm_phone = normalize_ethiopian_phone(phone)
-        # 1. Verify OTP
-        is_valid = self.otp_engine.verify_otp(
-            phone=norm_phone,
+        is_valid = await self.sms_provider.verify_challenge(
             code=code,
+            recipient=norm_phone,
             verification_id=verification_id,
         )
         if not is_valid:
-            raise ValidationError("Invalid or expired OTP code.")
+            raise InvalidOtpError("Invalid or expired OTP code.")
 
-        # 2. Lookup user
-        user = await self.auth_repo.get_by_phone(norm_phone)
+        user = await self.auth_repo.get_by_phone(norm_phone, role=role)
         if not user:
             raise EntityNotFoundError("User", norm_phone)
+        if not user.is_active:
+            raise AccountInactiveError()
 
-        # 3. Update password
         new_hash = hash_password(new_password)
         await self.auth_repo.update_password(user.id, new_hash)
         await self.auth_repo.revoke_refresh_tokens(user.id)
@@ -372,46 +352,36 @@ class MobileAuthService:
         old_password: str,
         new_password: str,
     ) -> bool:
-        """Update password for an authenticated user after verifying old password."""
+        """Update password for an authenticated user and revoke existing refresh tokens."""
         user = await self.auth_repo.get_by_id(user_id)
         if not user or not user.hashed_password:
-            raise AuthenticationError("User account not found.")
+            raise EntityNotFoundError("User", str(user_id))
+        if not user.is_active:
+            raise AccountInactiveError()
 
         if not verify_password(old_password, user.hashed_password):
-            raise AuthenticationError("Incorrect current password.")
+            raise InvalidCredentialsError("Incorrect current password.")
+        if verify_password(new_password, user.hashed_password):
+            raise ValidationError(
+                "New password must be different from the current password.",
+                details={"reason": "password_unchanged"},
+            )
 
         new_hash = hash_password(new_password)
         await self.auth_repo.update_password(user_id, new_hash)
+        await self.auth_repo.revoke_refresh_tokens(user_id)
         return True
 
-    async def restore_session(self, user_id: UUID) -> AuthSessionDomain:
-        """Restore active session and profile links for an authenticated user ID."""
-        user = await self.auth_repo.get_by_id(user_id)
-        if not user or not user.is_active:
-            raise AuthenticationError("User account is inactive or not found.")
-
-        customer = await self.customer_repo.get_by_user_id(user_id)
-        provider = await self.provider_repo.get_by_user_id(user_id)
-        handyman = await self.handyman_repo.get_by_user_id(user_id)
-
-        roles: list[str] = []
-        if customer:
-            roles.append("customer")
-        if provider:
-            roles.append("provider")
-        if handyman:
-            roles.append("handyman")
-        if not roles:
-            roles = ["authenticated"]
-
+    async def _build_session_for_user(self, user: UserCredentialsDomain) -> AuthSessionDomain:
+        """Load linked profiles for an active user and issue a new session."""
+        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user.id)
         user_data = {
             "id": str(user.id),
             "email": user.email,
             "phone": user.phone,
             "roles": roles,
         }
-
-        return await self._issue_session(
+        return await self._create_session(
             user_id=user.id,
             email=user.email,
             roles=roles,
@@ -420,6 +390,47 @@ class MobileAuthService:
             handyman_id=handyman.id if handyman else None,
             user_data=user_data,
         )
+
+    async def restore_session(self, user_id: UUID) -> AuthSessionDomain:
+        """Restore active session and profile links for an authenticated user ID."""
+        user = await self.auth_repo.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundError("User", str(user_id))
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        return await self._build_session_for_user(user)
+
+    async def refresh_session(self, refresh_token: str) -> AuthSessionDomain:
+        """Validate and rotate a refresh token, issuing a new access + refresh token pair."""
+        clean_token = refresh_token.strip()
+        if not clean_token:
+            raise InvalidRefreshTokenError()
+
+        token_hash = hash_refresh_token(clean_token)
+        token_row = await self.auth_repo.get_refresh_token_by_hash(token_hash)
+        if not token_row:
+            raise InvalidRefreshTokenError()
+
+        if token_row.revoked_at is not None:
+            # Reuse of a rotated/revoked token may indicate theft; revoke all active tokens.
+            await self.auth_repo.revoke_refresh_tokens(token_row.user_id)
+            raise InvalidRefreshTokenError("Refresh token has been revoked.")
+
+        expires_at = token_row.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise InvalidRefreshTokenError("Refresh token has expired.")
+
+        user = await self.auth_repo.get_by_id(token_row.user_id)
+        if not user:
+            raise InvalidRefreshTokenError()
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        await self.auth_repo.revoke_refresh_token_by_id(token_row.id)
+        return await self._build_session_for_user(user)
 
     async def logout(self, user_id: UUID) -> None:
         """Invalidate session by revoking active refresh tokens."""
@@ -432,7 +443,7 @@ class MobileAuthService:
         await self.auth_repo.revoke_refresh_tokens(user_id)
         return True
 
-    async def _issue_session(
+    async def _create_token(
         self,
         user_id: UUID,
         email: str | None,
@@ -440,9 +451,8 @@ class MobileAuthService:
         customer_id: UUID | None = None,
         provider_id: UUID | None = None,
         handyman_id: UUID | None = None,
-        user_data: dict[str, Any] | None = None,
-    ) -> AuthSessionDomain:
-        """Issue access token, refresh token, and return populated AuthSessionDomain."""
+    ) -> tuple[str, str]:
+        """Create access and refresh tokens and persist the hashed refresh token."""
         primary_role = roles[0] if roles else "authenticated"
         access_token = create_access_token(
             user_id=user_id,
@@ -459,6 +469,27 @@ class MobileAuthService:
         raw_refresh, token_hash = generate_refresh_token()
         expires_at = datetime.now(timezone.utc) + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS)
         await self.auth_repo.store_refresh_token(user_id, token_hash, expires_at)
+        return access_token, raw_refresh
+
+    async def _create_session(
+        self,
+        user_id: UUID,
+        email: str | None,
+        roles: list[str],
+        customer_id: UUID | None = None,
+        provider_id: UUID | None = None,
+        handyman_id: UUID | None = None,
+        user_data: dict[str, Any] | None = None,
+    ) -> AuthSessionDomain:
+        """Issue tokens and assemble the AuthSessionDomain response payload."""
+        access_token, raw_refresh = await self._create_token(
+            user_id=user_id,
+            email=email,
+            roles=roles,
+            customer_id=customer_id,
+            provider_id=provider_id,
+            handyman_id=handyman_id,
+        )
 
         return AuthSessionDomain(
             user_id=user_id,

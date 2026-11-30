@@ -20,6 +20,7 @@ from app.api.v1.routers.admin.providers import router as providers_router
 from app.api.v1.routers.admin.push import router as push_router
 from app.api.v1.routers.admin.settings import router as settings_router
 from app.api.v1.routers.admin.sms import router as sms_router
+from app.api.v1.routers.admin.storage import router as storage_router
 from app.api.v1.routers.admin.verification import router as verification_router
 
 admin_v1_router = APIRouter()
@@ -39,6 +40,7 @@ admin_v1_router.include_router(ops_router)
 admin_v1_router.include_router(contact_router)
 admin_v1_router.include_router(handymen_router)
 admin_v1_router.include_router(notifications_router)
+admin_v1_router.include_router(storage_router)
 admin_v1_router.include_router(push_router)
 admin_v1_router.include_router(sms_router)
 admin_v1_router.include_router(legacy_admin_router)
@@ -67,5 +69,6 @@ __all__ = [
     "router",
     "settings_router",
     "sms_router",
+    "storage_router",
     "verification_router",
 ]

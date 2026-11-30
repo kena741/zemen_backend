@@ -122,11 +122,11 @@ async def test_signup_provider_201(client):
 # ============================================================
 
 @pytest.mark.asyncio
-async def test_login_customer_success_200(client, seed_user):
+async def test_login_customer_success_200(client, seed_customer):
     """Customer login with correct phone + password returns 200 and tokens."""
     phone = "+251944000001"
     password = "LoginPass1!"
-    await seed_user(phone=phone, password=password)
+    await seed_customer(phone=phone, password=password)
 
     resp = await client.post(
         "/api/v1/auth/login/customer",

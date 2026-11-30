@@ -64,6 +64,18 @@ class AccountInactiveError(AuthenticationError):
         super().__init__(message, merged_details)
 
 
+class InvalidRefreshTokenError(AuthenticationError):
+    """Raised when a refresh token is missing, expired, revoked, or unknown."""
+
+    def __init__(
+        self,
+        message: str = "Invalid or expired refresh token.",
+        details: dict | None = None,
+    ) -> None:
+        merged_details = {"reason": "invalid_refresh_token", **(details or {})}
+        super().__init__(message, merged_details)
+
+
 class PermissionDeniedError(DomainException):
     """Raised when an actor attempts an action forbidden to their role."""
 
@@ -89,6 +101,18 @@ class ValidationError(DomainException):
 
     def __init__(self, message: str, details: dict | None = None) -> None:
         super().__init__(message, details)
+
+
+class InvalidOtpError(ValidationError):
+    """Raised when an OTP code or verification session is invalid, expired, or already used."""
+
+    def __init__(
+        self,
+        message: str = "Invalid or expired verification code.",
+        details: dict | None = None,
+    ) -> None:
+        merged_details = {"reason": "invalid_or_expired_otp", **(details or {})}
+        super().__init__(message, merged_details)
 
 
 class StateTransitionError(DomainException):

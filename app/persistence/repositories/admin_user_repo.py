@@ -74,6 +74,20 @@ class AdminUserRepository(BaseRepository[Admin, AdminUserDomain]):
         admin_entity, user_entity = row
         return self.to_domain(admin_entity, email=user_entity.email), user_entity
 
+    async def get_with_user_by_user_id(self, user_id: UUID) -> tuple[AdminUserDomain, User] | None:
+        """Fetch admin and user entity by user_id for session refresh."""
+        stmt = (
+            select(Admin, User)
+            .join(User, Admin.user_id == User.id)
+            .where(Admin.user_id == user_id)
+        )
+        res = await self.session.execute(stmt)
+        row = res.first()
+        if not row:
+            return None
+        admin_entity, user_entity = row
+        return self.to_domain(admin_entity, email=user_entity.email), user_entity
+
     async def list_admins_ordered(self) -> list[AdminUserDomain]:
         """Fetch all admins ordered by created_at DESC with email."""
         stmt = (

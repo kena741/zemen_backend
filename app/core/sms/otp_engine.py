@@ -103,6 +103,18 @@ class OtpEngine:
         now = datetime.now(timezone.utc).timestamp()
         return record.is_verified and record.expires_at > now
 
+    def consume_verified(self, phone: str, verification_id: str) -> bool:
+        """Consume an already-verified OTP record for the matching phone (single-use)."""
+        normalized = normalize_ethiopian_phone(phone)
+        record = self._records.get(verification_id)
+        if not record:
+            return False
+        now = datetime.now(timezone.utc).timestamp()
+        if record.phone != normalized or not record.is_verified or record.expires_at <= now:
+            return False
+        self._records.pop(verification_id, None)
+        return True
+
     def _cleanup_expired(self) -> None:
         now = datetime.now(timezone.utc).timestamp()
         expired_ids = [vid for vid, r in self._records.items() if r.expires_at <= now]

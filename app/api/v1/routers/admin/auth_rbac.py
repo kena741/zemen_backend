@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.schemas.admin.requests.auth_rbac import (
     ActivityLogCreateRequest,
     AdminLoginRequest,
+    AdminRefreshTokenRequest,
     CreateAdminRequest,
     CreateRoleRequest,
     DeleteRoleRequest,
@@ -35,7 +36,7 @@ from app.api.v1.schemas.admin.responses.auth_rbac import (
 )
 from app.core.security.admin_deps import AdminContext, RequireAdmin, require_admin_permission
 from app.core.services.admin.audit_service import AdminAuditService
-from app.core.services.admin.auth_service import AdminAuthService
+from app.core.services.admin.auth_service import AdminAuthService, AdminLoginResult
 from app.core.services.admin.role_service import AdminRoleService
 from app.core.services.admin.user_service import AdminUserService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
@@ -68,15 +69,7 @@ def _get_services(db: AsyncSession):
 # ---------------------------------------------------------------------------
 
 
-@router.post(
-    "/auth/login",
-    response_model=AdminLoginResponse,
-    operation_id="admin_auth_login",
-    summary="Authenticate admin with password",
-)
-async def admin_login(body: AdminLoginRequest, db: Db) -> AdminLoginResponse:
-    auth_service, _, _, _ = _get_services(db)
-    result = await auth_service.authenticate_admin(body.email, body.password)
+def _to_admin_login_response(result: AdminLoginResult) -> AdminLoginResponse:
     return AdminLoginResponse(
         data=AdminLoginData(
             admin=AdminMeData(
@@ -94,6 +87,30 @@ async def admin_login(body: AdminLoginRequest, db: Db) -> AdminLoginResponse:
             ),
         )
     )
+
+
+@router.post(
+    "/auth/login",
+    response_model=AdminLoginResponse,
+    operation_id="admin_auth_login",
+    summary="Authenticate admin with password",
+)
+async def admin_login(body: AdminLoginRequest, db: Db) -> AdminLoginResponse:
+    auth_service, _, _, _ = _get_services(db)
+    result = await auth_service.authenticate_admin(body.email, body.password)
+    return _to_admin_login_response(result)
+
+
+@router.post(
+    "/auth/refresh",
+    response_model=AdminLoginResponse,
+    operation_id="admin_auth_refresh",
+    summary="Refresh admin access token",
+)
+async def admin_refresh(body: AdminRefreshTokenRequest, db: Db) -> AdminLoginResponse:
+    auth_service, _, _, _ = _get_services(db)
+    result = await auth_service.refresh_admin(body.refresh_token)
+    return _to_admin_login_response(result)
 
 
 @router.get(

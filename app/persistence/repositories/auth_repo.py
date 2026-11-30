@@ -201,6 +201,23 @@ class AuthRepository(BaseRepository[User, UserCredentialsDomain]):
         self.session.add(token_row)
         await self.session.flush()
 
+    async def get_refresh_token_by_hash(self, token_hash: str) -> UserRefreshToken | None:
+        """Look up a refresh token record by its SHA-256 hash."""
+        stmt = select(UserRefreshToken).where(UserRefreshToken.token_hash == token_hash)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def revoke_refresh_token_by_id(self, token_id: UUID) -> None:
+        """Revoke a single refresh token row (used during token rotation)."""
+        stmt = (
+            update(UserRefreshToken)
+            .where(UserRefreshToken.id == token_id)
+            .where(UserRefreshToken.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+        )
+        await self.session.execute(stmt)
+        await self.session.flush()
+
     async def revoke_refresh_tokens(self, user_id: UUID) -> None:
         """Revoke all active refresh tokens for user upon sign out."""
         stmt = (

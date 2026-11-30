@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import pytest
 
 from app.core.auth.hashing import hash_password, verify_password
+from app.core.auth.jwt import hash_refresh_token
 from app.core.services.auth_service import AuthService
+from app.core.sms.provider import MockSMSProvider
 from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.auth import CustomerSignupDomain, ProviderSignupDomain, UserCredentialsDomain
 from app.domain.exceptions import (
     AccountInactiveError,
     EntityConflictError,
     InvalidCredentialsError,
+    InvalidOtpError,
+    InvalidRefreshTokenError,
     RoleMismatchError,
     ValidationError,
 )
@@ -152,7 +157,6 @@ async def test_signup_allows_same_email_and_phone_for_customer_and_provider_with
         provider_repo=provider_repo,
         handyman_repo=handyman_repo,
         sms_provider=MagicMock(),
-        otp_engine=MagicMock(),
     )
 
     cust_session = await service.signup_customer(
@@ -197,7 +201,7 @@ async def test_signup_allows_same_email_and_phone_for_customer_and_provider_with
 
 
 @pytest.mark.asyncio
-async def test_reset_password_by_phone_requires_role_when_ambiguous() -> None:
+async def test_reset_password_by_phone_is_scoped_by_role() -> None:
     user_cust = UserCredentialsDomain(
         id=uuid4(), role="customer", phone="+251911223344", hashed_password=hash_password("old1")
     )
@@ -206,36 +210,32 @@ async def test_reset_password_by_phone_requires_role_when_ambiguous() -> None:
     )
 
     auth_repo = MagicMock()
-    auth_repo.list_by_phone = AsyncMock(
-        side_effect=lambda phone, role=None: [
-            u for u in (user_cust, user_prov) if role is None or u.role == role
-        ]
+    auth_repo.get_by_phone = AsyncMock(
+        side_effect=lambda phone, role=None: next(
+            (u for u in (user_cust, user_prov) if u.role == role),
+            None,
+        )
     )
     auth_repo.update_password = AsyncMock(return_value=True)
     auth_repo.revoke_refresh_tokens = AsyncMock()
 
-    otp_engine = MagicMock()
-    otp_engine.verify_otp = MagicMock(return_value=True)
+    sms_provider = MagicMock()
+    sms_provider.verify_challenge = AsyncMock(return_value=True)
 
     service = AuthService(
         auth_repo=auth_repo,
         customer_repo=MagicMock(),
         provider_repo=MagicMock(),
         handyman_repo=MagicMock(),
-        sms_provider=MagicMock(),
-        otp_engine=otp_engine,
+        sms_provider=sms_provider,
     )
-
-    with pytest.raises(ValidationError):
-        await service.reset_password_by_phone(
-            phone="0911223344", code="123456", new_password="new-password", role=None
-        )
 
     assert await service.reset_password_by_phone(
         phone="0911223344", code="123456", new_password="new-password", role="provider"
     )
     auth_repo.update_password.assert_called_once()
     assert auth_repo.update_password.call_args.args[0] == user_prov.id
+    auth_repo.revoke_refresh_tokens.assert_called_once_with(user_prov.id)
 
 
 @pytest.mark.asyncio
@@ -275,7 +275,6 @@ async def test_login_raises_specific_custom_exceptions() -> None:
         provider_repo=provider_repo,
         handyman_repo=handyman_repo,
         sms_provider=MagicMock(),
-        otp_engine=MagicMock(),
     )
 
     # Empty identifier
@@ -366,7 +365,6 @@ def _build_in_memory_auth_service() -> AuthService:
         provider_repo=provider_repo,
         handyman_repo=handyman_repo,
         sms_provider=MagicMock(),
-        otp_engine=MagicMock(),
     )
 
 
@@ -560,3 +558,215 @@ async def test_duplicate_same_role_signup_rejected_for_same_email_or_phone() -> 
                 phone="0922334455",
             )
         )
+
+
+@pytest.mark.asyncio
+async def test_reset_password_by_phone_via_sms_provider_challenge() -> None:
+    user = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        phone="+251911223344",
+        hashed_password=hash_password("old-password"),
+        is_active=True,
+    )
+    sms_provider = MockSMSProvider()
+
+    auth_repo = MagicMock()
+    auth_repo.get_by_phone = AsyncMock(return_value=user)
+    auth_repo.update_password = AsyncMock(return_value=True)
+    auth_repo.revoke_refresh_tokens = AsyncMock()
+
+    service = AuthService(
+        auth_repo=auth_repo,
+        customer_repo=MagicMock(),
+        provider_repo=MagicMock(),
+        handyman_repo=MagicMock(),
+        sms_provider=sms_provider,
+    )
+
+    verification_id = await service.send_phone_otp("0911223344")
+    assert verification_id
+    code = sms_provider.dispatched_otps[-1]["code"]
+
+    # Wrong code fails
+    with pytest.raises(InvalidOtpError):
+        await service.reset_password_by_phone(
+            phone="0911223344",
+            code="000000",
+            new_password="new-password-1",
+            verification_id=verification_id,
+            role="customer",
+        )
+
+    # Correct code succeeds and revokes refresh tokens
+    assert await service.reset_password_by_phone(
+        phone="0911223344",
+        code=code,
+        new_password="new-password-1",
+        verification_id=verification_id,
+        role="customer",
+    )
+    auth_repo.update_password.assert_called_once()
+    auth_repo.revoke_refresh_tokens.assert_called_once_with(user.id)
+
+    # Reusing the same verification_id/code must fail
+    with pytest.raises(InvalidOtpError):
+        await service.reset_password_by_phone(
+            phone="0911223344",
+            code=code,
+            new_password="new-password-2",
+            verification_id=verification_id,
+            role="customer",
+        )
+
+
+@pytest.mark.asyncio
+async def test_change_password_revokes_tokens_and_validates_inputs() -> None:
+    active_user = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        phone="+251911223344",
+        hashed_password=hash_password("current-pass"),
+        is_active=True,
+    )
+    inactive_user = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        phone="+251922334455",
+        hashed_password=hash_password("current-pass"),
+        is_active=False,
+    )
+
+    auth_repo = MagicMock()
+    auth_repo.update_password = AsyncMock(return_value=True)
+    auth_repo.revoke_refresh_tokens = AsyncMock()
+
+    service = AuthService(
+        auth_repo=auth_repo,
+        customer_repo=MagicMock(),
+        provider_repo=MagicMock(),
+        handyman_repo=MagicMock(),
+        sms_provider=MagicMock(),
+    )
+
+    # Inactive account
+    auth_repo.get_by_id = AsyncMock(return_value=inactive_user)
+    with pytest.raises(AccountInactiveError):
+        await service.change_password(inactive_user.id, "current-pass", "new-pass-1")
+
+    # Wrong old password
+    auth_repo.get_by_id = AsyncMock(return_value=active_user)
+    with pytest.raises(InvalidCredentialsError):
+        await service.change_password(active_user.id, "wrong-pass", "new-pass-1")
+
+    # Unchanged password
+    with pytest.raises(ValidationError) as exc_same:
+        await service.change_password(active_user.id, "current-pass", "current-pass")
+    assert exc_same.value.details["reason"] == "password_unchanged"
+
+    # Happy path
+    assert await service.change_password(active_user.id, "current-pass", "new-pass-1")
+    auth_repo.update_password.assert_called_once()
+    auth_repo.revoke_refresh_tokens.assert_called_once_with(active_user.id)
+
+
+@pytest.mark.asyncio
+async def test_refresh_session_rotates_token_and_rejects_reuse_or_expiry() -> None:
+    user = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        email="refresh@example.com",
+        phone="+251911223344",
+        hashed_password=hash_password("pass123"),
+        is_active=True,
+    )
+    tokens: dict[str, SimpleNamespace] = {}
+
+    async def _store(user_id: UUID, token_hash: str, expires_at: datetime) -> None:
+        tokens[token_hash] = SimpleNamespace(
+            id=uuid4(),
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+            revoked_at=None,
+        )
+
+    async def _revoke_by_id(token_id: UUID) -> None:
+        for row in tokens.values():
+            if row.id == token_id:
+                row.revoked_at = datetime.now(timezone.utc)
+
+    async def _revoke_all(user_id: UUID) -> None:
+        for row in tokens.values():
+            if row.user_id == user_id and row.revoked_at is None:
+                row.revoked_at = datetime.now(timezone.utc)
+
+    auth_repo = MagicMock()
+    auth_repo.get_by_email = AsyncMock(return_value=None)
+    auth_repo.get_by_phone = AsyncMock(return_value=None)
+    auth_repo.create_user = AsyncMock(return_value=user)
+    auth_repo.get_by_id = AsyncMock(return_value=user)
+    auth_repo.store_refresh_token = AsyncMock(side_effect=_store)
+    auth_repo.get_refresh_token_by_hash = AsyncMock(
+        side_effect=lambda th: tokens.get(th)
+    )
+    auth_repo.revoke_refresh_token_by_id = AsyncMock(side_effect=_revoke_by_id)
+    auth_repo.revoke_refresh_tokens = AsyncMock(side_effect=_revoke_all)
+
+    customer_repo = MagicMock()
+    customer_repo.create_customer = AsyncMock()
+    customer_repo.get_by_user_id = AsyncMock(return_value=SimpleNamespace(id=uuid4()))
+    provider_repo = MagicMock()
+    provider_repo.get_by_user_id = AsyncMock(return_value=None)
+    handyman_repo = MagicMock()
+    handyman_repo.get_by_user_id = AsyncMock(return_value=None)
+
+    service = AuthService(
+        auth_repo=auth_repo,
+        customer_repo=customer_repo,
+        provider_repo=provider_repo,
+        handyman_repo=handyman_repo,
+        sms_provider=MagicMock(),
+    )
+
+    # Initial signup issues first refresh token
+    initial = await service.signup_customer(
+        CustomerSignupDomain(
+            email="refresh@example.com",
+            password="pass123",
+            first_name="Abebe",
+            last_name="Kebede",
+            phone="0911223344",
+        )
+    )
+    auth_repo.get_by_id = AsyncMock(
+        return_value=UserCredentialsDomain(
+            id=initial.user_id,
+            role="customer",
+            email="refresh@example.com",
+            phone="+251911223344",
+            is_active=True,
+        )
+    )
+
+    # Refresh rotates token
+    refreshed = await service.refresh_session(initial.refresh_token)
+    assert refreshed.access_token
+    assert refreshed.refresh_token != initial.refresh_token
+    assert refreshed.roles == ["customer"]
+
+    # Reusing the rotated (revoked) refresh token fails AND revokes the new token too
+    with pytest.raises(InvalidRefreshTokenError):
+        await service.refresh_session(initial.refresh_token)
+    with pytest.raises(InvalidRefreshTokenError):
+        await service.refresh_session(refreshed.refresh_token)
+
+    # Expired refresh token fails
+    expired_raw = "expired-raw-token"
+    await _store(
+        initial.user_id,
+        hash_refresh_token(expired_raw),
+        datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    with pytest.raises(InvalidRefreshTokenError):
+        await service.refresh_session(expired_raw)

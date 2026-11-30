@@ -3,21 +3,25 @@ Integration tests: Auth endpoints.
 
 Coverage
 --------
-POST   /api/v1/auth/signup/customer   — register customer
-POST   /api/v1/auth/signup/provider   — register provider
-POST   /api/v1/auth/login             — login with phone/password
-GET    /api/v1/auth/me                — introspect token
-POST   /api/v1/auth/logout            — revoke session
-POST   /api/v1/auth/session/restore   — issue fresh tokens
-DELETE /api/v1/auth/account           — soft-delete customer account
-POST   /api/v1/auth/otp/send         — send OTP
+POST   /api/v1/auth/signup/customer           — register customer
+POST   /api/v1/auth/signup/provider           — register provider
+POST   /api/v1/auth/login/customer            — customer login
+POST   /api/v1/auth/login/provider            — provider login
+POST   /api/v1/auth/password/reset/check-phone — check registered phone
+POST   /api/v1/auth/password/reset/phone      — reset password with OTP
+POST   /api/v1/auth/password/change           — change password
+GET    /api/v1/auth/me                        — introspect token
+POST   /api/v1/auth/logout                    — revoke session
+POST   /api/v1/auth/session/restore           — issue fresh tokens
+DELETE /api/v1/auth/account                   — soft-delete customer account
+POST   /api/v1/auth/otp/send                  — send OTP
 """
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 import pytest
+
+from app.core.sms.provider import MockSMSProvider, set_sms_provider
 
 
 # ============================================================
@@ -118,14 +122,14 @@ async def test_signup_provider_201(client):
 # ============================================================
 
 @pytest.mark.asyncio
-async def test_login_success_200(client, seed_user):
-    """Login with correct phone + password returns 200 and tokens."""
+async def test_login_customer_success_200(client, seed_user):
+    """Customer login with correct phone + password returns 200 and tokens."""
     phone = "+251944000001"
     password = "LoginPass1!"
     await seed_user(phone=phone, password=password)
 
     resp = await client.post(
-        "/api/v1/auth/login",
+        "/api/v1/auth/login/customer",
         json={"phone": phone, "password": password},
     )
     assert resp.status_code == 200, resp.text
@@ -139,7 +143,7 @@ async def test_login_wrong_password_401(client, seed_user):
     await seed_user(phone=phone, password="CorrectPass!")
 
     resp = await client.post(
-        "/api/v1/auth/login",
+        "/api/v1/auth/login/customer",
         json={"phone": phone, "password": "WrongPass!"},
     )
     assert resp.status_code == 401
@@ -149,7 +153,7 @@ async def test_login_wrong_password_401(client, seed_user):
 async def test_login_nonexistent_phone_401(client):
     """Non-existent phone returns 401 Unauthorized to prevent user enumeration."""
     resp = await client.post(
-        "/api/v1/auth/login",
+        "/api/v1/auth/login/customer",
         json={"phone": "+251999999999", "password": "AnyPass1!"},
     )
     assert resp.status_code == 401
@@ -159,10 +163,61 @@ async def test_login_nonexistent_phone_401(client):
 async def test_login_missing_identifier_422(client):
     """Login with neither phone nor email → 422."""
     resp = await client.post(
-        "/api/v1/auth/login",
+        "/api/v1/auth/login/customer",
         json={"password": "SomePass1!"},
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_signup_and_login_same_email_and_phone_for_customer_and_provider(client):
+    """Same email and phone can register both customer and provider with independent logins."""
+    email = "shared.int@example.com"
+    phone = "0944000099"
+
+    cust_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "CustomerPass1!",
+            "firstName": "Abebe",
+            "lastName": "Kebede",
+        },
+    )
+    assert cust_resp.status_code == 201, cust_resp.text
+
+    prov_resp = await client.post(
+        "/api/v1/auth/signup/provider",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "ProviderPass1!",
+            "firstName": "Abebe",
+            "lastName": "Kebede",
+        },
+    )
+    assert prov_resp.status_code == 201, prov_resp.text
+
+    login_cust = await client.post(
+        "/api/v1/auth/login/customer",
+        json={"email": email, "password": "CustomerPass1!"},
+    )
+    assert login_cust.status_code == 200, login_cust.text
+    assert "customer" in login_cust.json()["roles"]
+
+    login_prov = await client.post(
+        "/api/v1/auth/login/provider",
+        json={"phone": phone, "password": "ProviderPass1!"},
+    )
+    assert login_prov.status_code == 200, login_prov.text
+    assert "provider" in login_prov.json()["roles"]
+
+    wrong_role_pw = await client.post(
+        "/api/v1/auth/login/customer",
+        json={"phone": phone, "password": "ProviderPass1!"},
+    )
+    assert wrong_role_pw.status_code == 401
 
 
 # ============================================================
@@ -267,3 +322,148 @@ async def test_delete_account_requires_customer_role(client, seed_provider):
 async def test_send_otp_missing_recipient_422(client):
     resp = await client.post("/api/v1/auth/otp/send", json={})
     assert resp.status_code == 422
+
+
+# ============================================================
+#  Password Reset & Change
+# ============================================================
+
+
+@pytest.mark.asyncio
+async def test_password_reset_by_phone_flow(client):
+    """check-phone + otp/send + password/reset/phone updates password for target role."""
+    mock_sms = MockSMSProvider()
+    set_sms_provider(mock_sms)
+
+    phone = "0944000077"
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "phone": phone,
+            "password": "OldPassword1!",
+            "firstName": "Reset",
+            "lastName": "Tester",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+
+    # Check phone requires matching role
+    check_ok = await client.post(
+        "/api/v1/auth/password/reset/check-phone",
+        json={"phone": phone, "role": "customer"},
+    )
+    assert check_ok.status_code == 200
+
+    check_wrong_role = await client.post(
+        "/api/v1/auth/password/reset/check-phone",
+        json={"phone": phone, "role": "provider"},
+    )
+    assert check_wrong_role.status_code == 404
+
+    # Send OTP challenge
+    otp_resp = await client.post("/api/v1/auth/otp/send", json={"phone": phone})
+    assert otp_resp.status_code == 200
+    verification_id = otp_resp.json()["verificationId"]
+    code = mock_sms.dispatched_otps[-1]["code"]
+
+    # Reset password
+    reset_resp = await client.post(
+        "/api/v1/auth/password/reset/phone",
+        json={
+            "phone": phone,
+            "code": code,
+            "newPassword": "NewPassword1!",
+            "role": "customer",
+            "verificationId": verification_id,
+        },
+    )
+    assert reset_resp.status_code == 200, reset_resp.text
+
+    # Old password fails, new password succeeds
+    old_login = await client.post(
+        "/api/v1/auth/login/customer",
+        json={"phone": phone, "password": "OldPassword1!"},
+    )
+    assert old_login.status_code == 401
+
+    new_login = await client.post(
+        "/api/v1/auth/login/customer",
+        json={"phone": phone, "password": "NewPassword1!"},
+    )
+    assert new_login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_change_password_flow(client):
+    """Authenticated user can change password and log in with the new password."""
+    phone = "0944000088"
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/provider",
+        json={
+            "phone": phone,
+            "password": "StartPassword1!",
+            "firstName": "Change",
+            "lastName": "Tester",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+    token = signup_resp.json()["accessToken"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    wrong_old = await client.post(
+        "/api/v1/auth/password/change",
+        headers=headers,
+        json={"oldPassword": "WrongPassword1!", "newPassword": "UpdatedPassword1!"},
+    )
+    assert wrong_old.status_code == 401
+
+    same_pw = await client.post(
+        "/api/v1/auth/password/change",
+        headers=headers,
+        json={"oldPassword": "StartPassword1!", "newPassword": "StartPassword1!"},
+    )
+    assert same_pw.status_code == 422
+
+    ok_resp = await client.post(
+        "/api/v1/auth/password/change",
+        headers=headers,
+        json={"oldPassword": "StartPassword1!", "newPassword": "UpdatedPassword1!"},
+    )
+    assert ok_resp.status_code == 200
+
+    new_login = await client.post(
+        "/api/v1/auth/login/provider",
+        json={"phone": phone, "password": "UpdatedPassword1!"},
+    )
+    assert new_login.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rotation_flow(client):
+    """POST /api/v1/auth/refresh rotates refresh token and rejects reused tokens."""
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "phone": "0944000066",
+            "password": "RefreshPass1!",
+            "firstName": "Refresh",
+            "lastName": "Tester",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+    first_refresh = signup_resp.json()["refreshToken"]
+
+    refresh_resp = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refreshToken": first_refresh},
+    )
+    assert refresh_resp.status_code == 200, refresh_resp.text
+    second_refresh = refresh_resp.json()["refreshToken"]
+    assert second_refresh != first_refresh
+
+    # Reusing the old refresh token returns 401
+    reuse_resp = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refreshToken": first_refresh},
+    )
+    assert reuse_resp.status_code == 401

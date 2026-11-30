@@ -19,6 +19,7 @@ from app.api.v1.schemas.auth import (
     PhoneResetPasswordRequest,
     PlainSmsRequest,
     ProviderSignupRequest,
+    RefreshTokenRequest,
     SendOtpRequest,
     SuccessMessageResponse,
     VerifyOtpRequest,
@@ -132,7 +133,7 @@ async def send_otp(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> OtpSendResponse:
     target_phone = body.recipient or body.phone or ""
-    verification_id, _ = await service.send_phone_otp(
+    verification_id = await service.send_phone_otp(
         phone=target_phone,
         message_prefix=body.message_prefix,
         ttl_seconds=body.ttl,
@@ -173,6 +174,7 @@ async def verify_otp(
 @sms_compat_router.post("/send", response_model=SuccessMessageResponse)
 async def send_plain_sms(
     body: PlainSmsRequest,
+    ctx: RequireAuth,
     service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> SuccessMessageResponse:
     await service.send_plain_sms(recipient=body.recipient, message=body.message)
@@ -261,6 +263,20 @@ async def restore_session(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthSessionResponse:
     session = await service.restore_session(ctx.user_id)
+    return AuthSessionResponse.model_validate(session)
+
+
+@router.post(
+    "/refresh",
+    response_model=AuthSessionResponse,
+    summary="Refresh Access Token",
+    description="Exchange a valid refresh token for a new access and refresh token pair.",
+)
+async def refresh_token(
+    body: RefreshTokenRequest,
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> AuthSessionResponse:
+    session = await service.refresh_session(body.refresh_token)
     return AuthSessionResponse.model_validate(session)
 
 

@@ -9,8 +9,7 @@ from uuid import UUID, uuid4
 
 from app.config import settings
 from app.core.auth.hashing import hash_password, verify_password
-from app.core.auth.jwt import create_access_token, generate_refresh_token
-from app.core.sms.otp_engine import OtpEngine, get_otp_engine
+from app.core.auth.jwt import create_access_token, generate_refresh_token, hash_refresh_token
 from app.core.sms.provider import SMSProvider, get_sms_provider
 from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.auth import (
@@ -25,6 +24,8 @@ from app.domain.exceptions import (
     EntityConflictError,
     EntityNotFoundError,
     InvalidCredentialsError,
+    InvalidOtpError,
+    InvalidRefreshTokenError,
     RoleMismatchError,
     ValidationError,
 )
@@ -47,14 +48,12 @@ class AuthService:
         provider_repo: ProviderRepository,
         handyman_repo: HandymanRepository,
         sms_provider: SMSProvider | None = None,
-        otp_engine: OtpEngine | None = None,
     ) -> None:
         self.auth_repo = auth_repo
         self.customer_repo = customer_repo
         self.provider_repo = provider_repo
         self.handyman_repo = handyman_repo
         self.sms_provider = sms_provider or get_sms_provider()
-        self.otp_engine = otp_engine or get_otp_engine()
 
     async def _create_user_for_signup(
         self,
@@ -274,30 +273,21 @@ class AuthService:
         message_prefix: str = "Your verification code is",
         ttl_seconds: int = 300,
         code_length: int = 6,
-    ) -> tuple[str, str]:
-        """Generate a random OTP, record it, and dispatch via the pluggable SMS provider.
-
-        Returns:
-            (verification_id, plain_code)
-        """
+    ) -> str:
+        """Dispatch an OTP challenge via the configured SMS provider and return verification_id."""
         norm_phone = normalize_ethiopian_phone(phone)
-        code, verification_id = self.otp_engine.generate_otp(
-            phone=norm_phone,
-            length=code_length,
-            ttl_seconds=ttl_seconds,
-        )
-
-        success = await self.sms_provider.send_otp(
+        res = await self.sms_provider.send_challenge(
             recipient=norm_phone,
-            code=code,
+            code_length=code_length,
+            ttl_seconds=ttl_seconds,
             message_prefix=message_prefix,
         )
-
-        if not success:
-            logger.warning("SMS provider failed to deliver OTP to %s", norm_phone)
+        if not res or res.get("acknowledge") != "success":
+            logger.warning("SMS provider failed to deliver OTP challenge to %s", norm_phone)
             raise ValidationError("Failed to dispatch SMS verification code. Please try again.")
 
-        return verification_id, code
+        payload = res.get("response") or {}
+        return str(payload.get("verificationId") or payload.get("verification_id") or "")
 
     async def verify_phone_otp(
         self,
@@ -305,15 +295,15 @@ class AuthService:
         code: str,
         verification_id: str | None = None,
     ) -> bool:
-        """Verify the supplied OTP code."""
+        """Verify the supplied OTP code against the SMS provider."""
         norm_phone = normalize_ethiopian_phone(phone)
-        is_valid = self.otp_engine.verify_otp(
-            phone=norm_phone,
+        is_valid = await self.sms_provider.verify_challenge(
             code=code,
+            recipient=norm_phone,
             verification_id=verification_id,
         )
         if not is_valid:
-            raise ValidationError("Invalid or expired verification code.")
+            raise InvalidOtpError()
         return True
 
     async def send_plain_sms(self, recipient: str, message: str) -> bool:
@@ -321,8 +311,8 @@ class AuthService:
         norm_phone = normalize_ethiopian_phone(recipient)
         return await self.sms_provider.send_sms(norm_phone, message)
 
-    async def check_phone_registered(self, phone: str, role: str | None = None) -> None:
-        """Ensure a user exists for the given phone number (optionally scoped by role)."""
+    async def check_phone_registered(self, phone: str, role: str) -> None:
+        """Ensure a user exists for the given phone number and role."""
         user = await self.auth_repo.get_by_phone(phone, role=role)
         if not user:
             raise EntityNotFoundError("User", phone)
@@ -332,31 +322,25 @@ class AuthService:
         phone: str,
         code: str,
         new_password: str,
+        role: str,
         verification_id: str | None = None,
-        role: str | None = None,
     ) -> bool:
-        """Verify OTP and update user's password (scoped by role when provided)."""
+        """Verify OTP challenge and update the role-scoped user's password."""
         norm_phone = normalize_ethiopian_phone(phone)
-        # 1. Verify OTP
-        is_valid = self.otp_engine.verify_otp(
-            phone=norm_phone,
+        is_valid = await self.sms_provider.verify_challenge(
             code=code,
+            recipient=norm_phone,
             verification_id=verification_id,
         )
         if not is_valid:
-            raise ValidationError("Invalid or expired OTP code.")
+            raise InvalidOtpError("Invalid or expired OTP code.")
 
-        # 2. Lookup user(s)
-        candidates = await self.auth_repo.list_by_phone(norm_phone, role=role)
-        if not candidates:
+        user = await self.auth_repo.get_by_phone(norm_phone, role=role)
+        if not user:
             raise EntityNotFoundError("User", norm_phone)
-        if len(candidates) > 1 and role is None:
-            raise ValidationError(
-                "Multiple accounts exist for this phone number. Please specify 'role' ('customer' or 'provider')."
-            )
-        user = candidates[0]
+        if not user.is_active:
+            raise AccountInactiveError()
 
-        # 3. Update password
         new_hash = hash_password(new_password)
         await self.auth_repo.update_password(user.id, new_hash)
         await self.auth_repo.revoke_refresh_tokens(user.id)
@@ -368,35 +352,35 @@ class AuthService:
         old_password: str,
         new_password: str,
     ) -> bool:
-        """Update password for an authenticated user after verifying old password."""
+        """Update password for an authenticated user and revoke existing refresh tokens."""
         user = await self.auth_repo.get_by_id(user_id)
         if not user or not user.hashed_password:
-            raise EntityNotFoundError("User", str(user_id))
-
-        if not verify_password(old_password, user.hashed_password):
-            raise InvalidCredentialsError("Incorrect current password.")
-
-        new_hash = hash_password(new_password)
-        await self.auth_repo.update_password(user_id, new_hash)
-        return True
-
-    async def restore_session(self, user_id: UUID) -> AuthSessionDomain:
-        """Restore active session and profile links for an authenticated user ID."""
-        user = await self.auth_repo.get_by_id(user_id)
-        if not user:
             raise EntityNotFoundError("User", str(user_id))
         if not user.is_active:
             raise AccountInactiveError()
 
-        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user_id)
+        if not verify_password(old_password, user.hashed_password):
+            raise InvalidCredentialsError("Incorrect current password.")
+        if verify_password(new_password, user.hashed_password):
+            raise ValidationError(
+                "New password must be different from the current password.",
+                details={"reason": "password_unchanged"},
+            )
 
+        new_hash = hash_password(new_password)
+        await self.auth_repo.update_password(user_id, new_hash)
+        await self.auth_repo.revoke_refresh_tokens(user_id)
+        return True
+
+    async def _build_session_for_user(self, user: UserCredentialsDomain) -> AuthSessionDomain:
+        """Load linked profiles for an active user and issue a new session."""
+        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user.id)
         user_data = {
             "id": str(user.id),
             "email": user.email,
             "phone": user.phone,
             "roles": roles,
         }
-
         return await self._create_session(
             user_id=user.id,
             email=user.email,
@@ -406,6 +390,47 @@ class AuthService:
             handyman_id=handyman.id if handyman else None,
             user_data=user_data,
         )
+
+    async def restore_session(self, user_id: UUID) -> AuthSessionDomain:
+        """Restore active session and profile links for an authenticated user ID."""
+        user = await self.auth_repo.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundError("User", str(user_id))
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        return await self._build_session_for_user(user)
+
+    async def refresh_session(self, refresh_token: str) -> AuthSessionDomain:
+        """Validate and rotate a refresh token, issuing a new access + refresh token pair."""
+        clean_token = refresh_token.strip()
+        if not clean_token:
+            raise InvalidRefreshTokenError()
+
+        token_hash = hash_refresh_token(clean_token)
+        token_row = await self.auth_repo.get_refresh_token_by_hash(token_hash)
+        if not token_row:
+            raise InvalidRefreshTokenError()
+
+        if token_row.revoked_at is not None:
+            # Reuse of a rotated/revoked token may indicate theft; revoke all active tokens.
+            await self.auth_repo.revoke_refresh_tokens(token_row.user_id)
+            raise InvalidRefreshTokenError("Refresh token has been revoked.")
+
+        expires_at = token_row.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise InvalidRefreshTokenError("Refresh token has expired.")
+
+        user = await self.auth_repo.get_by_id(token_row.user_id)
+        if not user:
+            raise InvalidRefreshTokenError()
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        await self.auth_repo.revoke_refresh_token_by_id(token_row.id)
+        return await self._build_session_for_user(user)
 
     async def logout(self, user_id: UUID) -> None:
         """Invalidate session by revoking active refresh tokens."""

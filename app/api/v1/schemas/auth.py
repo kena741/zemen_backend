@@ -96,10 +96,10 @@ class PlainSmsRequest(MobileApiSchema):
 
 class PhoneResetPasswordRequest(MobileApiSchema):
     phone: str
-    code: str
+    code: str = Field(min_length=1)
     new_password: str = Field(min_length=6)
+    role: Literal["customer", "provider"]
     verification_id: str | None = None
-    role: Literal["customer", "provider"] | None = None
 
 
 class ChangePasswordRequest(MobileApiSchema):
@@ -109,7 +109,11 @@ class ChangePasswordRequest(MobileApiSchema):
 
 class CheckPhoneRequest(MobileApiSchema):
     phone: str
-    role: Literal["customer", "provider"] | None = None
+    role: Literal["customer", "provider"]
+
+
+class RefreshTokenRequest(MobileApiSchema):
+    refresh_token: str = Field(min_length=1)
 
 
 # ======================== Response Models ========================

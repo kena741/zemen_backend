@@ -83,24 +83,6 @@ async def signup_provider(
 
 
 @router.post(
-    "/login",
-    response_model=AuthSessionResponse,
-    summary="User Login",
-    description="Authenticate by email or phone and password.",
-)
-async def login(
-    body: LoginRequest,
-    service: Annotated[AuthService, Depends(get_auth_service)],
-) -> AuthSessionResponse:
-    session = await service.login(
-        identifier=body.email or body.phone or "",
-        password=body.password,
-        expected_role=body.role,
-    )
-    return AuthSessionResponse.model_validate(session)
-
-
-@router.post(
     "/login/customer",
     response_model=AuthSessionResponse,
     summary="Customer Login",

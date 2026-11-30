@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Select, func, select, update
@@ -95,54 +96,53 @@ class AuthRepository(BaseRepository[User, UserCredentialsDomain]):
         res = await self.session.execute(self._phone_query(phone, role=role))
         return [self.to_domain(u) for u in res.scalars().all()]
 
-    async def list_users_by_customer_phone(self, phone: str) -> list[UserCredentialsDomain]:
-        """Resolve active users linked to a Customer profile with matching phone."""
+    async def _get_user_by_profile_phone(
+        self, profile_model: type[Customer] | type[Provider], phone_col: Any, phone: str
+    ) -> UserCredentialsDomain | None:
+        """Resolve first active user linked to an unarchived Customer/Provider profile by phone."""
         variants = get_phone_search_variants(phone)
         stmt = (
             select(User)
-            .join(Customer, Customer.user_id == User.id)
-            .where(Customer.phone.in_(variants))
-            .where(Customer.archived_at.is_(None))
+            .join(profile_model, profile_model.user_id == User.id)
+            .where(phone_col.in_(variants))
+            .where(profile_model.archived_at.is_(None))
             .where(User.deleted_at.is_(None))
             .order_by(User.created_at.asc())
         )
         res = await self.session.execute(stmt)
-        return [self.to_domain(u) for u in res.scalars().all()]
+        user = res.scalars().first()
+        return self.to_domain(user) if user else None
 
-    async def list_users_by_provider_phone(self, phone: str) -> list[UserCredentialsDomain]:
-        """Resolve active users linked to a Provider profile with matching phoneNumber."""
-        variants = get_phone_search_variants(phone)
-        stmt = (
-            select(User)
-            .join(Provider, Provider.user_id == User.id)
-            .where(Provider.phone_number.in_(variants))
-            .where(Provider.archived_at.is_(None))
-            .where(User.deleted_at.is_(None))
-            .order_by(User.created_at.asc())
-        )
-        res = await self.session.execute(stmt)
-        return [self.to_domain(u) for u in res.scalars().all()]
+    async def get_user_by_customer_phone(self, phone: str) -> UserCredentialsDomain | None:
+        """Resolve active user linked to a Customer profile with matching phone."""
+        return await self._get_user_by_profile_phone(Customer, Customer.phone, phone)
 
-    async def list_by_email_or_phone(
+    async def get_user_by_provider_phone(self, phone: str) -> UserCredentialsDomain | None:
+        """Resolve active user linked to a Provider profile with matching phoneNumber."""
+        return await self._get_user_by_profile_phone(Provider, Provider.phone_number, phone)
+
+    async def get_by_email_or_phone(
         self,
         identifier: str,
-        expected_role: str | None = None,
-    ) -> list[UserCredentialsDomain]:
-        """Resolve candidate users for email or phone login, scoped by expected_role when provided."""
-        if "@" in identifier:
-            return await self.list_by_email(identifier, role=expected_role)
+        expected_role: str,
+    ) -> UserCredentialsDomain | None:
+        """Resolve unique user for email or phone login, scoped by expected_role."""
+        clean_identifier = identifier.strip()
+        if not clean_identifier:
+            return None
 
-        if expected_role is not None:
-            users = await self.list_by_phone(identifier, role=expected_role)
-            if users:
-                return users
-            if expected_role == "customer":
-                return await self.list_users_by_customer_phone(identifier)
-            if expected_role == "provider":
-                return await self.list_users_by_provider_phone(identifier)
-            return []
+        if "@" in clean_identifier:
+            return await self.get_by_email(clean_identifier, role=expected_role)
 
-        return await self.list_by_phone(identifier)
+        user = await self.get_by_phone(clean_identifier, role=expected_role)
+        if user:
+            return user
+
+        fallback_lookup = {
+            "customer": self.get_user_by_customer_phone,
+            "provider": self.get_user_by_provider_phone,
+        }.get(expected_role)
+        return await fallback_lookup(clean_identifier) if fallback_lookup else None
 
     async def create_user(
         self,

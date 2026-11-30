@@ -21,9 +21,11 @@ from app.domain.auth import (
 )
 from app.domain.customer import CustomerDomain
 from app.domain.exceptions import (
-    AuthenticationError,
+    AccountInactiveError,
     EntityConflictError,
     EntityNotFoundError,
+    InvalidCredentialsError,
+    RoleMismatchError,
     ValidationError,
 )
 from app.domain.provider import ProviderDomain
@@ -203,46 +205,14 @@ class AuthService:
 
         return roles, customer, provider, handyman
 
-    async def login(
-        self,
-        identifier: str,
-        password: str,
-        expected_role: str | None = None,
-    ) -> AuthSessionDomain:
-        """Authenticate user by email or role-scoped phone and return linked session."""
-        candidates = await self.auth_repo.list_by_email_or_phone(
-            identifier, expected_role=expected_role
-        )
-        if not candidates:
-            raise AuthenticationError("Invalid login credentials.")
-
-        matched_user: UserCredentialsDomain | None = None
-        saw_inactive = False
-        for candidate in candidates:
-            if not candidate.hashed_password or not verify_password(password, candidate.hashed_password):
-                continue
-            if not candidate.is_active:
-                saw_inactive = True
-                continue
-            matched_user = candidate
-            break
-
-        if matched_user is None:
-            if saw_inactive:
-                raise AuthenticationError("This account has been deactivated. Please contact support.")
-            raise AuthenticationError("Invalid login credentials.")
-
-        user = matched_user
-
-        # Record sign-in timestamp
-        await self.auth_repo.record_sign_in(user.id)
-
-        # Resolve linked roles and entities
-        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user.id)
-
-        if expected_role and expected_role not in roles:
-            raise AuthenticationError(f"Account does not possess the required '{expected_role}' role.")
-
+    @staticmethod
+    def _build_login_user_data(
+        user: UserCredentialsDomain,
+        roles: list[str],
+        customer: Any | None,
+        provider: Any | None,
+    ) -> dict[str, Any]:
+        """Assemble the user summary payload returned on login."""
         user_data: dict[str, Any] = {
             "id": str(user.id),
             "email": user.email,
@@ -261,7 +231,33 @@ class AuthService:
                 "name": provider.full_name,
                 "phone": provider.phone_number,
             }
+        return user_data
 
+    async def login(
+        self,
+        identifier: str,
+        password: str,
+        expected_role: str,
+    ) -> AuthSessionDomain:
+        """Authenticate user by email or role-scoped phone and return linked session."""
+        if not identifier.strip():
+            raise InvalidCredentialsError("Email or phone number is required.")
+
+        user = await self.auth_repo.get_by_email_or_phone(
+            identifier, expected_role=expected_role
+        )
+        if not user or not user.hashed_password or not verify_password(password, user.hashed_password):
+            raise InvalidCredentialsError()
+        if not user.is_active:
+            raise AccountInactiveError()
+
+        await self.auth_repo.record_sign_in(user.id)
+
+        roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user.id)
+        if expected_role not in roles:
+            raise RoleMismatchError(required_role=expected_role, actual_roles=roles)
+
+        user_data = self._build_login_user_data(user, roles, customer, provider)
         return await self._create_session(
             user_id=user.id,
             email=user.email,
@@ -375,10 +371,10 @@ class AuthService:
         """Update password for an authenticated user after verifying old password."""
         user = await self.auth_repo.get_by_id(user_id)
         if not user or not user.hashed_password:
-            raise AuthenticationError("User account not found.")
+            raise EntityNotFoundError("User", str(user_id))
 
         if not verify_password(old_password, user.hashed_password):
-            raise AuthenticationError("Incorrect current password.")
+            raise InvalidCredentialsError("Incorrect current password.")
 
         new_hash = hash_password(new_password)
         await self.auth_repo.update_password(user_id, new_hash)
@@ -387,8 +383,10 @@ class AuthService:
     async def restore_session(self, user_id: UUID) -> AuthSessionDomain:
         """Restore active session and profile links for an authenticated user ID."""
         user = await self.auth_repo.get_by_id(user_id)
-        if not user or not user.is_active:
-            raise AuthenticationError("User account is inactive or not found.")
+        if not user:
+            raise EntityNotFoundError("User", str(user_id))
+        if not user.is_active:
+            raise AccountInactiveError()
 
         roles, customer, provider, handyman = await self._resolve_roles_and_profiles(user_id)
 

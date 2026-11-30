@@ -40,11 +40,48 @@ class AuthenticationError(DomainException):
         super().__init__(message, details)
 
 
+class InvalidCredentialsError(AuthenticationError):
+    """Raised when login identifier or password is missing or does not match."""
+
+    def __init__(
+        self,
+        message: str = "Invalid email/phone or password.",
+        details: dict | None = None,
+    ) -> None:
+        merged_details = {"reason": "invalid_credentials", **(details or {})}
+        super().__init__(message, merged_details)
+
+
+class AccountInactiveError(AuthenticationError):
+    """Raised when an authenticated account has been deactivated or soft-deleted."""
+
+    def __init__(
+        self,
+        message: str = "This account has been deactivated. Please contact support.",
+        details: dict | None = None,
+    ) -> None:
+        merged_details = {"reason": "account_inactive", **(details or {})}
+        super().__init__(message, merged_details)
+
+
 class PermissionDeniedError(DomainException):
     """Raised when an actor attempts an action forbidden to their role."""
 
     def __init__(self, message: str = "Permission denied", details: dict | None = None) -> None:
         super().__init__(message, details)
+
+
+class RoleMismatchError(PermissionDeniedError):
+    """Raised when a user's linked profiles do not include the required role."""
+
+    def __init__(self, required_role: str, actual_roles: list[str] | None = None) -> None:
+        details: dict = {"reason": "role_mismatch", "required_role": required_role}
+        if actual_roles is not None:
+            details["actual_roles"] = actual_roles
+        super().__init__(
+            message=f"Account does not possess the required '{required_role}' role.",
+            details=details,
+        )
 
 
 class ValidationError(DomainException):

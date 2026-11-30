@@ -10,8 +10,15 @@ import pytest
 
 from app.core.auth.hashing import hash_password, verify_password
 from app.core.services.auth_service import AuthService
+from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.auth import CustomerSignupDomain, ProviderSignupDomain, UserCredentialsDomain
-from app.domain.exceptions import EntityConflictError, ValidationError
+from app.domain.exceptions import (
+    AccountInactiveError,
+    EntityConflictError,
+    InvalidCredentialsError,
+    RoleMismatchError,
+    ValidationError,
+)
 from scripts.migrate_from_supabase import MigrationContext, _build_role_scoped_users
 
 
@@ -229,3 +236,327 @@ async def test_reset_password_by_phone_requires_role_when_ambiguous() -> None:
     )
     auth_repo.update_password.assert_called_once()
     assert auth_repo.update_password.call_args.args[0] == user_prov.id
+
+
+@pytest.mark.asyncio
+async def test_login_raises_specific_custom_exceptions() -> None:
+    inactive_user = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        phone="+251911223344",
+        hashed_password=hash_password("secret123"),
+        is_active=False,
+    )
+    active_customer = UserCredentialsDomain(
+        id=uuid4(),
+        role="customer",
+        phone="+251922334455",
+        hashed_password=hash_password("secret123"),
+        is_active=True,
+    )
+
+    auth_repo = MagicMock()
+    auth_repo.record_sign_in = AsyncMock()
+    auth_repo.store_refresh_token = AsyncMock()
+
+    customer_repo = MagicMock()
+    customer_profile = MagicMock(id=uuid4(), full_name="Abebe Kebede", phone="+251922334455")
+    customer_repo.get_by_user_id = AsyncMock(return_value=customer_profile)
+
+    provider_repo = MagicMock()
+    provider_repo.get_by_user_id = AsyncMock(return_value=None)
+
+    handyman_repo = MagicMock()
+    handyman_repo.get_by_user_id = AsyncMock(return_value=None)
+
+    service = AuthService(
+        auth_repo=auth_repo,
+        customer_repo=customer_repo,
+        provider_repo=provider_repo,
+        handyman_repo=handyman_repo,
+        sms_provider=MagicMock(),
+        otp_engine=MagicMock(),
+    )
+
+    # Empty identifier
+    with pytest.raises(InvalidCredentialsError) as exc_empty:
+        await service.login(identifier="   ", password="secret123", expected_role="customer")
+    assert exc_empty.value.details["reason"] == "invalid_credentials"
+
+    # Unknown user
+    auth_repo.get_by_email_or_phone = AsyncMock(return_value=None)
+    with pytest.raises(InvalidCredentialsError) as exc_missing:
+        await service.login(identifier="0900000000", password="secret123", expected_role="customer")
+    assert exc_missing.value.details["reason"] == "invalid_credentials"
+
+    # Wrong password
+    auth_repo.get_by_email_or_phone = AsyncMock(return_value=active_customer)
+    with pytest.raises(InvalidCredentialsError):
+        await service.login(identifier="0922334455", password="wrong-password", expected_role="customer")
+
+    # Inactive account
+    auth_repo.get_by_email_or_phone = AsyncMock(return_value=inactive_user)
+    with pytest.raises(AccountInactiveError) as exc_inactive:
+        await service.login(identifier="0911223344", password="secret123", expected_role="customer")
+    assert exc_inactive.value.details["reason"] == "account_inactive"
+
+    # Role mismatch
+    auth_repo.get_by_email_or_phone = AsyncMock(return_value=active_customer)
+    with pytest.raises(RoleMismatchError) as exc_role:
+        await service.login(identifier="0922334455", password="secret123", expected_role="provider")
+    assert exc_role.value.details["reason"] == "role_mismatch"
+    assert exc_role.value.details["required_role"] == "provider"
+    assert exc_role.value.details["actual_roles"] == ["customer"]
+
+
+def _build_in_memory_auth_service() -> AuthService:
+    """Create an AuthService backed by in-memory role-scoped stores for signup/login tests."""
+    users: list[UserCredentialsDomain] = []
+    customers: dict[UUID, object] = {}
+    providers: dict[UUID, object] = {}
+
+    def _find_by_email(email: str, role: str | None = None) -> UserCredentialsDomain | None:
+        clean = email.strip().lower()
+        return next(
+            (u for u in users if u.email == clean and (role is None or u.role == role)),
+            None,
+        )
+
+    def _find_by_phone(phone: str, role: str | None = None) -> UserCredentialsDomain | None:
+        norm = normalize_ethiopian_phone(phone)
+        return next(
+            (u for u in users if u.phone == norm and (role is None or u.role == role)),
+            None,
+        )
+
+    async def _get_by_email_or_phone(identifier: str, expected_role: str) -> UserCredentialsDomain | None:
+        clean = identifier.strip()
+        if not clean:
+            return None
+        if "@" in clean:
+            return _find_by_email(clean, role=expected_role)
+        return _find_by_phone(clean, role=expected_role)
+
+    auth_repo = MagicMock()
+    auth_repo.get_by_email = AsyncMock(side_effect=_find_by_email)
+    auth_repo.get_by_phone = AsyncMock(side_effect=_find_by_phone)
+    auth_repo.get_by_email_or_phone = AsyncMock(side_effect=_get_by_email_or_phone)
+    auth_repo.create_user = AsyncMock(side_effect=lambda u: users.append(u) or u)
+    auth_repo.record_sign_in = AsyncMock()
+    auth_repo.store_refresh_token = AsyncMock()
+
+    customer_repo = MagicMock()
+    customer_repo.create_customer = AsyncMock(
+        side_effect=lambda c: customers.__setitem__(c.user_id, c) or c
+    )
+    customer_repo.get_by_user_id = AsyncMock(side_effect=lambda uid: customers.get(uid))
+
+    provider_repo = MagicMock()
+    provider_repo.create_provider = AsyncMock(
+        side_effect=lambda p: providers.__setitem__(p.user_id, p) or p
+    )
+    provider_repo.get_by_user_id = AsyncMock(side_effect=lambda uid: providers.get(uid))
+
+    handyman_repo = MagicMock()
+    handyman_repo.get_by_user_id = AsyncMock(return_value=None)
+
+    return AuthService(
+        auth_repo=auth_repo,
+        customer_repo=customer_repo,
+        provider_repo=provider_repo,
+        handyman_repo=handyman_repo,
+        sms_provider=MagicMock(),
+        otp_engine=MagicMock(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_customer_and_provider_signup_and_login_roundtrip() -> None:
+    service = _build_in_memory_auth_service()
+
+    cust_signup = await service.signup_customer(
+        CustomerSignupDomain(
+            email="cust@example.com",
+            password="cust-password",
+            first_name="Abebe",
+            last_name="Kebede",
+            phone="0911223344",
+        )
+    )
+    assert cust_signup.roles == ["customer"]
+    assert cust_signup.customer_id is not None
+    assert cust_signup.provider_id is None
+    assert cust_signup.access_token
+    assert cust_signup.refresh_token
+
+    # Customer login by email and by phone variants
+    cust_by_email = await service.login("cust@example.com", "cust-password", expected_role="customer")
+    cust_by_phone = await service.login("+251911223344", "cust-password", expected_role="customer")
+    assert cust_by_email.customer_id == cust_signup.customer_id
+    assert cust_by_phone.customer_id == cust_signup.customer_id
+
+    # Provider signup + login by email and phone
+    prov_signup = await service.signup_provider(
+        ProviderSignupDomain(
+            email="prov@example.com",
+            password="prov-password",
+            first_name="Dawit",
+            last_name="Tesfaye",
+            phone="0922334455",
+        )
+    )
+    assert prov_signup.roles == ["provider"]
+    assert prov_signup.provider_id is not None
+    assert prov_signup.customer_id is None
+
+    prov_by_email = await service.login("prov@example.com", "prov-password", expected_role="provider")
+    prov_by_phone = await service.login("0922334455", "prov-password", expected_role="provider")
+    assert prov_by_email.provider_id == prov_signup.provider_id
+    assert prov_by_phone.provider_id == prov_signup.provider_id
+
+    # Customer cannot log in on provider endpoint when no provider account exists for that identifier
+    with pytest.raises(InvalidCredentialsError):
+        await service.login("cust@example.com", "cust-password", expected_role="provider")
+
+
+@pytest.mark.asyncio
+async def test_same_email_and_phone_signup_and_login_for_both_roles() -> None:
+    service = _build_in_memory_auth_service()
+
+    cust_session = await service.signup_customer(
+        CustomerSignupDomain(
+            email="shared@example.com",
+            password="customer-secret",
+            first_name="Hana",
+            last_name="Bekele",
+            phone="0911223344",
+        )
+    )
+    prov_session = await service.signup_provider(
+        ProviderSignupDomain(
+            email="shared@example.com",
+            password="provider-secret",
+            first_name="Hana",
+            last_name="Bekele",
+            phone="+251911223344",
+        )
+    )
+
+    assert cust_session.user_id != prov_session.user_id
+    assert cust_session.customer_id is not None
+    assert prov_session.provider_id is not None
+
+    # Login as customer using same email & phone
+    cust_login_email = await service.login("shared@example.com", "customer-secret", expected_role="customer")
+    cust_login_phone = await service.login("0911223344", "customer-secret", expected_role="customer")
+    assert cust_login_email.user_id == cust_session.user_id
+    assert cust_login_phone.customer_id == cust_session.customer_id
+
+    # Login as provider using same email & phone
+    prov_login_email = await service.login("shared@example.com", "provider-secret", expected_role="provider")
+    prov_login_phone = await service.login("0911223344", "provider-secret", expected_role="provider")
+    assert prov_login_email.user_id == prov_session.user_id
+    assert prov_login_phone.provider_id == prov_session.provider_id
+
+    # Cross-role password check must fail
+    with pytest.raises(InvalidCredentialsError):
+        await service.login("shared@example.com", "provider-secret", expected_role="customer")
+    with pytest.raises(InvalidCredentialsError):
+        await service.login("0911223344", "customer-secret", expected_role="provider")
+
+
+@pytest.mark.asyncio
+async def test_duplicate_same_role_signup_rejected_for_same_email_or_phone() -> None:
+    service = _build_in_memory_auth_service()
+
+    await service.signup_customer(
+        CustomerSignupDomain(
+            email="cust@example.com",
+            password="password123",
+            first_name="Abebe",
+            last_name="Kebede",
+            phone="0911223344",
+        )
+    )
+
+    # Customer: same email, different phone
+    with pytest.raises(EntityConflictError):
+        await service.signup_customer(
+            CustomerSignupDomain(
+                email="cust@example.com",
+                password="password123",
+                first_name="Abebe",
+                last_name="Kebede",
+                phone="0933445566",
+            )
+        )
+
+    # Customer: different email, same phone (normalized variant)
+    with pytest.raises(EntityConflictError):
+        await service.signup_customer(
+            CustomerSignupDomain(
+                email="other@example.com",
+                password="password123",
+                first_name="Abebe",
+                last_name="Kebede",
+                phone="+251911223344",
+            )
+        )
+
+    # Customer: same email AND same phone
+    with pytest.raises(EntityConflictError):
+        await service.signup_customer(
+            CustomerSignupDomain(
+                email="cust@example.com",
+                password="password123",
+                first_name="Abebe",
+                last_name="Kebede",
+                phone="0911223344",
+            )
+        )
+
+    await service.signup_provider(
+        ProviderSignupDomain(
+            email="prov@example.com",
+            password="password123",
+            first_name="Dawit",
+            last_name="Tesfaye",
+            phone="0922334455",
+        )
+    )
+
+    # Provider: same email, different phone
+    with pytest.raises(EntityConflictError):
+        await service.signup_provider(
+            ProviderSignupDomain(
+                email="prov@example.com",
+                password="password123",
+                first_name="Dawit",
+                last_name="Tesfaye",
+                phone="0944556677",
+            )
+        )
+
+    # Provider: different email, same phone
+    with pytest.raises(EntityConflictError):
+        await service.signup_provider(
+            ProviderSignupDomain(
+                email="other-prov@example.com",
+                password="password123",
+                first_name="Dawit",
+                last_name="Tesfaye",
+                phone="+251922334455",
+            )
+        )
+
+    # Provider: same email AND same phone
+    with pytest.raises(EntityConflictError):
+        await service.signup_provider(
+            ProviderSignupDomain(
+                email="prov@example.com",
+                password="password123",
+                first_name="Dawit",
+                last_name="Tesfaye",
+                phone="0922334455",
+            )
+        )

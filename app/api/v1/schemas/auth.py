@@ -50,7 +50,6 @@ class LoginRequest(MobileApiSchema):
     email: str | None = None
     phone: str | None = None
     password: str = Field(min_length=1)
-    role: Literal["customer", "provider"] | None = None
 
     @model_validator(mode="after")
     def validate_email_or_phone(self) -> "LoginRequest":

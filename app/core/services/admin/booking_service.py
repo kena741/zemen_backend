@@ -564,8 +564,8 @@ class BookingAdminService:
                 customer_id=booking.customer_id,
                 amount=Decimal(str(settlement["platformCollected"])),
                 status="payment_completed",
-                payment_method="chapa",
-                provider="chapa",
+                payment_method="telebirr",
+                provider="telebirr",
                 provider_ref=str(payment_id),
                 created_at=datetime.now(timezone.utc),
             )

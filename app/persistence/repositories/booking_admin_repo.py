@@ -238,7 +238,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             "admin_commission": Decimal(str(commission_fee)),
             "payment_status": "payment_completed",
             "payment_completed": True,
-            "payment_type": "chapa",
+            "payment_type": "telebirr",
         }
         if payment_id is not None:
             values["payment_id"] = payment_id

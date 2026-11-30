@@ -63,6 +63,18 @@ uv run pytest
 | GET | `/api/v1/bookings` | customer profile |
 | GET | `/api/v1/bookings/{id}` | customer or provider owner |
 
+## Telebirr payments
+
+Parity with zemen-web Telebirr (H5 / SuperApp). Configure `TELEBIRR_*` and `API_PUBLIC_URL` (see `.env.example`).
+
+| Method | Path | Auth |
+|--------|------|------|
+| POST | `/api/v1/payments/telebirr/initialize` | Bearer |
+| POST | `/api/v1/payments/telebirr/notify` | public (Telebirr S2S) |
+| POST | `/api/v1/payments/telebirr/verify` | Bearer |
+
+Verify `purpose`: `wallet`, `activation`, `booking`, `tier`, `featured`.
+
 ## Deployment (Cloud Build & Cloud Run)
 
 Automated deployment pipelines following the `zuludine-backend` pattern:

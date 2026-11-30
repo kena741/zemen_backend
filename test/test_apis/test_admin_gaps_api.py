@@ -1,0 +1,237 @@
+"""API tests for admin gap endpoints (dashboard, ops, contact, handymen, push, sms, settle)."""
+
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+import pytest
+
+from app.core.security.admin_deps import AdminContext
+from app.core.services.admin.booking_service import BookingAdminService
+from .conftest import ApiTestDbSession
+
+
+@pytest.fixture
+def super_admin_context() -> AdminContext:
+    return AdminContext(
+        admin_id=uuid4(),
+        user_id=uuid4(),
+        email="superadmin@lolelink.com",
+        full_name="Super Admin",
+        role="super_admin",
+        permissions=["*"],
+    )
+
+
+def test_compute_hybrid_settlement_happy_path():
+    result = BookingAdminService._compute_hybrid_settlement(
+        job_total=1000,
+        platform_collected=400,
+        commission_percent=10,
+    )
+    assert result is not None
+    assert result["jobTotal"] == 1000
+    assert result["platformCollected"] == 400
+    assert result["cashToProvider"] == 600
+    assert result["commissionFee"] == 100
+    assert result["walletCredit"] == 300
+
+
+def test_compute_hybrid_settlement_rejects_over_platform():
+    assert (
+        BookingAdminService._compute_hybrid_settlement(
+            job_total=100,
+            platform_collected=50,
+            commission_amount=60,
+        )
+        is None
+    )
+
+
+def test_dashboard_analytics_api(api_client, super_admin_context):
+    payload = {
+        "range": "30d",
+        "revenueBreakdown": {
+            "total": 10.0,
+            "activationFee": 1.0,
+            "commission": 2.0,
+            "boostFeatured": 3.0,
+            "customerJobPost": 4.0,
+            "ads": 0.0,
+        },
+        "totals": {"walletRows": 1, "bookings": 2, "jobRequests": 3},
+    }
+    with patch(
+        "app.api.v1.routers.admin.dashboard.DashboardAdminService.analytics",
+        new=AsyncMock(return_value=payload),
+    ):
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.get("/api/v1/admin/dashboard/analytics?range=30d")
+        assert res.status_code == 200
+        assert res.json()["data"]["range"] == "30d"
+        assert res.json()["data"]["revenueBreakdown"]["total"] == 10.0
+
+
+def test_ops_alert_skipped_when_disabled(api_client, super_admin_context):
+    with patch("app.api.v1.routers.admin.ops.settings") as mock_settings:
+        mock_settings.OPS_ALERT_SMS_ENABLED = False
+        mock_settings.OPS_ALERT_SMS_TO = "+251941024355"
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post("/api/v1/admin/ops-alert", json={"title": "Need review", "count": 2})
+        assert res.status_code == 200
+        assert res.json() == {"ok": True, "skipped": "disabled"}
+
+
+def test_contact_messages_list_api(api_client, super_admin_context):
+    msg = {
+        "id": str(uuid4()),
+        "name": "Abebe Kebede",
+        "email": "a@example.com",
+        "subject": "Hello",
+        "message": "Need help",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with patch("app.api.v1.routers.admin.contact._service") as mock_svc_get:
+        mock_svc = MagicMock()
+        mock_svc.list_messages = AsyncMock(return_value=[msg])
+        mock_svc_get.return_value = mock_svc
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.get("/api/v1/admin/contact-messages")
+        assert res.status_code == 200
+        assert res.json()["data"][0]["name"] == "Abebe Kebede"
+
+
+def test_bulk_leads_api(api_client, super_admin_context):
+    with patch("app.api.v1.routers.admin.customers._get_customer_services") as mock_get:
+        mock_svc = MagicMock()
+        mock_svc.create_bulk_leads = AsyncMock(
+            return_value={"created": [{"id": str(uuid4())}], "failed": [], "ok": True}
+        )
+        mock_get.return_value = (mock_svc, MagicMock())
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(
+            "/api/v1/admin/customers/bulk-leads",
+            json={"leads": [{"first_name": "Sara", "phone": "911223344"}]},
+        )
+        assert res.status_code == 200
+        assert res.json()["ok"] is True
+
+
+def test_register_customer_api(api_client, super_admin_context):
+    customer_id = uuid4()
+    with patch("app.api.v1.routers.admin.customers._get_customer_services") as mock_get:
+        mock_svc = MagicMock()
+        mock_svc.register_lead = AsyncMock(
+            return_value={
+                "data": {"id": str(customer_id), "user_id": str(uuid4())},
+                "temporaryPassword": "Temp1234!",
+                "sms": {"sent": True, "recipient": "+251911223344"},
+            }
+        )
+        mock_get.return_value = (mock_svc, MagicMock())
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(f"/api/v1/admin/customers/{customer_id}/register", json={})
+        assert res.status_code == 200
+        assert res.json()["temporaryPassword"] == "Temp1234!"
+
+
+def test_settle_payment_api(api_client, super_admin_context):
+    booking_id = uuid4()
+    with patch("app.api.v1.routers.admin.bookings._get_booking_service") as mock_get:
+        mock_svc = mock_get.return_value
+        mock_svc.settle_payment = AsyncMock(
+            return_value={
+                "ok": True,
+                "settlement": {
+                    "jobTotal": 1000,
+                    "platformCollected": 400,
+                    "cashToProvider": 600,
+                    "commissionFee": 100,
+                    "walletCredit": 300,
+                },
+                "payout": {"skipped": False, "amount": 300, "walletAmount": 1300},
+                "status": "completed",
+            }
+        )
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(
+            f"/api/v1/admin/bookings/{booking_id}/settle-payment",
+            json={
+                "jobTotal": 1000,
+                "platformCollected": 400,
+                "commissionPercent": 10,
+                "completeJob": True,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ok"] is True
+        assert body["settlement"]["walletCredit"] == 300
+
+
+def test_handymen_list_api(api_client, super_admin_context):
+    handyman_id = uuid4()
+    row = MagicMock()
+    row.id = handyman_id
+    row.provider_id = uuid4()
+    row.user_id = None
+    row.first_name = "Kidus"
+    row.last_name = "Alemu"
+    row.email = None
+    row.phone_number = "911000111"
+    row.user_name = None
+    row.user_type = None
+    row.category = None
+    row.sub_category = None
+    row.category_id = None
+    row.sub_category_id = None
+    row.profile_image = None
+    row.country_code = "+251"
+    row.address = None
+    row.active = True
+    row.is_active = True
+    row.slug = None
+    row.created_at = datetime.now(timezone.utc)
+
+    db = ApiTestDbSession(scalars_return=[row])
+    client = api_client(admin_context=super_admin_context, db_session=db)
+    res = client.get("/api/v1/admin/handymen")
+    assert res.status_code == 200
+    assert res.json()["items"][0]["firstName"] == "Kidus"
+
+
+def test_sms_send_api(api_client, super_admin_context):
+    with patch("app.api.v1.routers.admin.sms.get_sms_provider") as mock_provider, patch(
+        "app.api.v1.routers.admin.sms.AdminAuditService"
+    ) as mock_audit:
+        mock_provider.return_value.send_sms = AsyncMock(return_value=True)
+        mock_audit.return_value.log_action = AsyncMock()
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(
+            "/api/v1/admin/sms/send",
+            json={"recipient": "+251911223344", "message": "Hello"},
+        )
+        assert res.status_code == 200
+        assert res.json() == {"success": True}
+
+
+def test_push_notify_customer_api(api_client, super_admin_context):
+    customer_id = uuid4()
+    with patch("app.api.v1.routers.admin.push._customer_service") as mock_get:
+        mock_svc = MagicMock()
+        mock_svc.send_customer_push = AsyncMock(return_value={"ok": True})
+        mock_get.return_value = mock_svc
+        client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+        res = client.post(
+            "/api/v1/admin/push/notify",
+            json={
+                "audience": "customer",
+                "customerId": str(customer_id),
+                "title": "Hi",
+                "body": "There",
+                "channel": "push",
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["ok"] is True
+        assert res.json()["push"] == {"ok": True}

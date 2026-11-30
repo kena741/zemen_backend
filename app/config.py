@@ -170,6 +170,9 @@ class Settings(BaseSettings):
     SMS_GATEWAY_URL: str | None = None
     SMS_API_KEY: str | None = None
     SMS_SENDER_ID: str = "Zemen"
+    # ponytail: ops SMS off by default; set OPS_ALERT_SMS_ENABLED=1 to enable
+    OPS_ALERT_SMS_ENABLED: bool = False
+    OPS_ALERT_SMS_TO: str = "+251941024355"
 
     # Telegram Bot Webhook Integration - Environment-specific
     DEVELOPMENT_TELEGRAM_BOT_TOKEN: str | None = None

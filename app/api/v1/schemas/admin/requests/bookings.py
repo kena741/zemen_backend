@@ -69,3 +69,15 @@ class BookingPaymentWebhookRequest(BaseModel):
 
 class RecollectBookingPaymentRequest(BaseModel):
     mode: Literal["wallet", "mark_paid"]
+
+
+class SettleBookingPaymentRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    job_total: float = Field(alias="jobTotal")
+    platform_collected: float = Field(alias="platformCollected")
+    cash_to_provider: float | None = Field(default=None, alias="cashToProvider")
+    commission_percent: float | None = Field(default=None, alias="commissionPercent")
+    commission_amount: float | None = Field(default=None, alias="commissionAmount")
+    complete_job: bool = Field(default=False, alias="completeJob")
+    replace_existing_payout: bool = Field(default=False, alias="replaceExistingPayout")

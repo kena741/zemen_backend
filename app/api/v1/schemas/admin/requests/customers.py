@@ -34,3 +34,22 @@ class SendCustomerPushRequest(BaseModel):
     body: str
     route: str | None = None
 
+
+class BulkLeadItem(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    first_name: str | None = Field(default=None, alias="firstName")
+    last_name: str | None = Field(default=None, alias="lastName")
+    phone: str | None = None
+    signup_source: str | None = Field(default=None, alias="signupSource")
+    address: str | dict | None = None
+    admin_note: str | None = Field(default=None, alias="adminNote")
+
+
+class BulkLeadsRequest(BaseModel):
+    leads: list[BulkLeadItem]
+
+
+class RegisterCustomerRequest(BaseModel):
+    password: str | None = None
+

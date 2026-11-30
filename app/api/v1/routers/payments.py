@@ -23,6 +23,9 @@ from app.api.v1.schemas.payments import (
     PaymentSettingsOut,
     PaymentWriteResult,
     SubscriptionPlanOut,
+    TelebirrInitializeRequest,
+    TelebirrInitializeResponse,
+    TelebirrVerifyRequest,
     TierPaymentVerifyRequest,
     TierPurchaseInitiateRequest,
     WalletTopupVerifyRequest,
@@ -31,6 +34,7 @@ from app.config import settings
 from app.core.security.deps import RequireAuth, RequireProvider
 from app.core.services import payment_writes
 from app.core.services.chapa_payment_service import ChapaPaymentService
+from app.core.services.telebirr_payment_service import TelebirrPaymentService
 from app.persistence.repositories.app_settings_repo import AppSettingsRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
@@ -48,6 +52,19 @@ def get_chapa_payment_service(
         tax_repo=CountryTaxRepository(db),
         provider_repo=ProviderRepository(db),
         service_repo=ServiceRepository(db),
+    )
+
+
+def get_telebirr_payment_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    chapa: Annotated[ChapaPaymentService, Depends(get_chapa_payment_service)],
+) -> TelebirrPaymentService:
+    return TelebirrPaymentService(
+        db=db,
+        app_settings_repo=AppSettingsRepository(db),
+        provider_repo=ProviderRepository(db),
+        service_repo=ServiceRepository(db),
+        chapa_payment_service=chapa,
     )
 
 
@@ -273,6 +290,85 @@ async def wallet_topup(
     )
 
 
+# ======================== Telebirr Checkout & Verification ========================
+
+
+@router.post(
+    "/telebirr/initialize",
+    response_model=TelebirrInitializeResponse,
+    summary="Initialize Telebirr H5 or SuperApp checkout",
+)
+async def initialize_telebirr_payment(
+    body: TelebirrInitializeRequest,
+    ctx: RequireAuth,
+    service: Annotated[TelebirrPaymentService, Depends(get_telebirr_payment_service)],
+) -> TelebirrInitializeResponse:
+    mode = "miniapp" if (body.mode or "").strip().lower() == "miniapp" else "h5"
+    res = await service.initialize_checkout(
+        ctx=ctx,
+        amount=body.amount,
+        purpose=body.purpose,
+        return_url=body.return_url,
+        return_path=body.return_path,
+        web_base_url=body.web_base_url,
+        mode=mode,  # type: ignore[arg-type]
+        provider_id=body.provider_id,
+        booking_id=body.booking_id,
+        service_id=body.service_id,
+    )
+    return TelebirrInitializeResponse.model_validate(res)
+
+
+@router.post(
+    "/telebirr/notify",
+    summary="Telebirr server-to-server payment notification",
+)
+async def telebirr_notify(
+    request: Request,
+    service: Annotated[TelebirrPaymentService, Depends(get_telebirr_payment_service)],
+) -> Any:
+    from fastapi.responses import JSONResponse
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(
+            content={"success": False, "message": "Invalid JSON"},
+            status_code=400,
+        )
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            content={"success": False, "message": "Invalid JSON"},
+            status_code=400,
+        )
+    body, code = await service.handle_notify(payload)
+    return JSONResponse(content=body, status_code=code)
+
+
+@router.post(
+    "/telebirr/verify",
+    summary="Verify Telebirr payment via queryOrder and fulfill by purpose",
+)
+async def telebirr_verify(
+    body: TelebirrVerifyRequest,
+    ctx: RequireAuth,
+    service: Annotated[TelebirrPaymentService, Depends(get_telebirr_payment_service)],
+) -> dict[str, Any]:
+    return await service.verify(
+        ctx=ctx,
+        tx_ref=body.tx_ref,
+        purpose=body.purpose,
+        amount=body.amount,
+        account_type=body.account_type,
+        provider_id=body.provider_id,
+        booking_id=body.booking_id,
+        service_id=body.service_id,
+        tier_max=body.tier_max,
+        remaining_balance=body.remaining_balance,
+        extra_payment=body.extra_payment,
+    )
+
+
 # ======================== Legacy / Admin Payout Endpoints ========================
 
 
@@ -285,6 +381,11 @@ async def payments_migration_status() -> dict[str, Any]:
         "enabled": settings.PAYMENTS_WRITES_ENABLED,
         "phase": 6,
         "chapaConfigured": bool((settings.CHAPA_SECRET_KEY or "").strip()),
+        "telebirrConfigured": bool(
+            (settings.TELEBIRR_FABRIC_APP_ID or "").strip()
+            and (settings.TELEBIRR_APP_SECRET or "").strip()
+            and (settings.TELEBIRR_PRIVATE_KEY or "").strip()
+        ),
     }
 
 

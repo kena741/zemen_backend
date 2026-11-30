@@ -66,7 +66,7 @@ class ChapaPaymentService:
             "chapaPublicKey": pub_key,
             "isTest": data.get("is_test", True),
             "currency": data.get("currency", "ETB"),
-            "paymentMethods": ["chapa", "wallet", "cash"],
+            "paymentMethods": ["chapa", "telebirr", "wallet", "cash"],
         }
 
     async def list_taxes(self) -> list[CountryTaxDomain]:

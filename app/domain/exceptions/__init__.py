@@ -1,0 +1,51 @@
+"""Domain exceptions package."""
+
+from app.domain.exceptions.base import (
+    AccountInactiveError,
+    AuthenticationError,
+    DomainException,
+    EntityConflictError,
+    EntityNotFoundError,
+    InvalidCredentialsError,
+    InvalidOtpError,
+    InvalidRefreshTokenError,
+    PaymentProcessingError,
+    PermissionDeniedError,
+    RoleMismatchError,
+    StateTransitionError,
+    ValidationError,
+)
+from app.domain.exceptions.provider import (
+    CompanyAlreadyExistsError,
+    CompanyNotFoundError,
+    CompanyValidationError,
+    InvalidFcmTokenError,
+    InvalidProviderPhoneError,
+    ProviderNotFoundError,
+    ProviderPhoneConflictError,
+    ProviderUpdateValidationError,
+)
+
+__all__ = [
+    "AccountInactiveError",
+    "AuthenticationError",
+    "CompanyAlreadyExistsError",
+    "CompanyNotFoundError",
+    "CompanyValidationError",
+    "DomainException",
+    "EntityConflictError",
+    "EntityNotFoundError",
+    "InvalidCredentialsError",
+    "InvalidFcmTokenError",
+    "InvalidOtpError",
+    "InvalidProviderPhoneError",
+    "InvalidRefreshTokenError",
+    "PaymentProcessingError",
+    "PermissionDeniedError",
+    "ProviderNotFoundError",
+    "ProviderPhoneConflictError",
+    "ProviderUpdateValidationError",
+    "RoleMismatchError",
+    "StateTransitionError",
+    "ValidationError",
+]

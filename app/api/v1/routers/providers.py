@@ -9,51 +9,27 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.catalog import ServiceCreate, ServiceOut, ServicePatch
-from app.api.v1.schemas.common import Page, PageMeta
-from app.api.v1.schemas.device import FcmTokenBody
 from app.api.v1.schemas.handyman import HandymanCreate, HandymanOut, HandymanPatch
 from app.api.v1.schemas.provider import (
-    CompanyOut,
-    CompanyWrite,
     PaymentMethodOut,
     PaymentMethodWrite,
-    ProviderCreate,
     ProviderDocumentOut,
     ProviderDocumentsBody,
-    ProviderOut,
-    ProviderPatch,
 )
-from app.core.security.deps import RequireAuth, RequireProvider
-from app.core.services import (
-    booking_service,
-    provider_payment_methods,
-    provider_service_mgmt,
-)
-from app.core.services.provider_payment_methods import PaymentMethodConflict
+from app.core.security.deps import RequireProvider
+from app.core.services import provider_payment_methods
 from app.core.services.handyman_service import HandymanService
 from app.core.services.provider_documents import ProviderDocumentService
-from app.core.services.provider_profile_service import ProviderProfileService
+from app.core.services.provider_payment_methods import PaymentMethodConflict
 from app.core.services.provider_service_mgmt import ProviderServiceManagementService
-from app.domain.exceptions import EntityNotFoundError
-from app.domain.provider import CompanyDomain, ProviderDomain
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.handyman_repo import HandymanRepository
-from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
 
 router = APIRouter(prefix="/providers", tags=["Providers"])
-
-
-def get_provider_profile_service(
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> ProviderProfileService:
-    return ProviderProfileService(
-        provider_repo=ProviderRepository(db),
-        company_repo=ProviderCompanyRepository(db),
-    )
 
 
 def get_handyman_service(
@@ -78,155 +54,6 @@ def get_provider_service_management(
         service_repo=ServiceRepository(db),
         provider_repo=ProviderRepository(db),
     )
-
-
-# ======================== Provider Profile Endpoints ========================
-
-
-@router.get(
-    "/me",
-    response_model=ProviderOut,
-    summary="Get authenticated provider profile",
-)
-async def get_my_provider_profile(
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> ProviderOut:
-    assert ctx.provider_id is not None
-    provider = await service.get_profile(ctx.provider_id)
-    return ProviderOut.model_validate(provider)
-
-
-@router.patch(
-    "/me",
-    response_model=ProviderOut,
-    summary="Update authenticated provider profile",
-)
-async def update_my_provider_profile(
-    body: ProviderPatch,
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> ProviderOut:
-    assert ctx.provider_id is not None
-    updated = await service.update_profile(
-        provider_id=ctx.provider_id,
-        patch=body.model_dump(exclude_unset=True),
-    )
-    return ProviderOut.model_validate(updated)
-
-
-@router.put(
-    "/me/fcm-token",
-    response_model=ProviderOut,
-    summary="Update provider FCM push token",
-)
-async def update_provider_fcm_token(
-    body: FcmTokenBody,
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> ProviderOut:
-    assert ctx.provider_id is not None
-    await service.update_fcm_token(ctx.provider_id, body.fcm_token)
-    provider = await service.get_profile(ctx.provider_id)
-    return ProviderOut.model_validate(provider)
-
-
-@router.delete(
-    "/me",
-    response_model=ProviderOut,
-    summary="Archive authenticated provider profile",
-)
-async def archive_my_provider_profile(
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> ProviderOut:
-    assert ctx.provider_id is not None
-    archived = await service.archive_profile(ctx.provider_id)
-    return ProviderOut.model_validate(archived)
-
-
-@router.get(
-    "/resolve-id",
-    summary="Resolve current provider ID from auth context",
-)
-async def resolve_provider_id(
-    ctx: RequireAuth,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> dict[str, str]:
-    if ctx.provider_id:
-        return {"providerId": str(ctx.provider_id)}
-    provider = await service.get_profile_by_user_id(ctx.user_id)
-    if not provider:
-        raise EntityNotFoundError("Provider linked to user", ctx.user_id)
-    return {"providerId": str(provider.id)}
-
-
-@router.get(
-    "/by-phone",
-    response_model=ProviderOut,
-    summary="Lookup provider profile by phone number",
-)
-async def get_provider_by_phone(
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-    phone: str = Query(..., min_length=4),
-) -> ProviderOut:
-    provider = await service.get_profile_by_phone(phone)
-    if not provider:
-        raise EntityNotFoundError("Provider", phone)
-    return ProviderOut.model_validate(provider)
-
-
-@router.get(
-    "/{provider_id}",
-    response_model=ProviderOut,
-    summary="Get public provider profile by ID",
-)
-async def get_provider_by_id(
-    provider_id: UUID,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> ProviderOut:
-    provider = await service.get_profile(provider_id)
-    return ProviderOut.model_validate(provider)
-
-
-# ======================== Provider Company Endpoints ========================
-
-
-@router.get(
-    "/me/company",
-    response_model=CompanyOut | None,
-    summary="Get provider company details",
-)
-async def get_provider_company(
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> CompanyOut | None:
-    assert ctx.provider_id is not None
-    company = await service.get_company(ctx.provider_id)
-    return CompanyOut.model_validate(company) if company else None
-
-
-@router.put(
-    "/me/company",
-    response_model=CompanyOut,
-    summary="Upsert provider company details",
-)
-@router.post(
-    "/me/company",
-    response_model=CompanyOut,
-    summary="Upsert provider company details",
-)
-async def upsert_provider_company(
-    body: CompanyWrite,
-    ctx: RequireProvider,
-    service: Annotated[ProviderProfileService, Depends(get_provider_profile_service)],
-) -> CompanyOut:
-    assert ctx.provider_id is not None
-    company = await service.upsert_company(
-        provider_id=ctx.provider_id,
-        values=body.model_dump(exclude_unset=True),
-    )
-    return CompanyOut.model_validate(company)
 
 
 # ======================== Handyman Personnel Endpoints ========================

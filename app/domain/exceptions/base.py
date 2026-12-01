@@ -1,4 +1,4 @@
-"""Domain exceptions for core business logic and state validation.
+"""Core domain exceptions for business logic and state validation.
 
 Services raise these domain-specific exceptions. The API layer / exception handlers
 translate them into standard HTTP status responses.
@@ -133,4 +133,3 @@ class PaymentProcessingError(DomainException):
         if tx_ref:
             details["tx_ref"] = tx_ref
         super().__init__(message, details)
-

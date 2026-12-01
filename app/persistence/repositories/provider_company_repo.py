@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.domain.provider import CompanyDomain
 from app.persistence.repositories.base import BaseRepository
@@ -39,36 +39,50 @@ class ProviderCompanyRepository(BaseRepository[Company, CompanyDomain]):
         entity = res.scalar_one_or_none()
         return self.to_domain(entity) if entity else None
 
-    async def upsert_company(self, provider_id: UUID, values: dict[str, Any]) -> CompanyDomain:
+    async def create_company(self, provider_id: UUID, values: dict[str, Any]) -> CompanyDomain:
         now = datetime.now(timezone.utc)
-        stmt = select(self.model).where(self.model.provider_id == provider_id)
-        res = await self.session.execute(stmt)
-        existing = res.scalar_one_or_none()
-
-        clean_vals = {k: (v if v != "" else None) for k, v in values.items()}
-        if existing:
-            for k, v in clean_vals.items():
-                if hasattr(existing, k):
-                    setattr(existing, k, v)
-            existing.updated_at = now
-            await self.session.flush()
-            return self.to_domain(existing)
-
+        name = values.get("name") or values.get("company_name") or "Company"
         new_entity = Company(
             id=uuid4(),
             provider_id=provider_id,
-            name=clean_vals.get("name") or clean_vals.get("company_name") or "Company",
-            website=clean_vals.get("website"),
-            company_name=clean_vals.get("company_name"),
-            industry=clean_vals.get("industry"),
-            company_size=clean_vals.get("company_size"),
-            headquarters=clean_vals.get("headquarters"),
-            founded=clean_vals.get("founded"),
-            profile_bio=clean_vals.get("profile_bio"),
-            banner_image=clean_vals.get("banner_image"),
+            name=name,
+            website=values.get("website"),
+            company_name=values.get("company_name"),
+            industry=values.get("industry"),
+            company_size=values.get("company_size"),
+            headquarters=values.get("headquarters"),
+            founded=values.get("founded"),
+            profile_bio=values.get("profile_bio"),
+            banner_image=values.get("banner_image"),
             created_at=now,
             updated_at=now,
         )
         self.session.add(new_entity)
         await self.session.flush()
         return self.to_domain(new_entity)
+
+    async def update_company(self, provider_id: UUID, values: dict[str, Any]) -> CompanyDomain | None:
+        stmt = select(self.model).where(self.model.provider_id == provider_id)
+        res = await self.session.execute(stmt)
+        existing = res.scalar_one_or_none()
+        if existing is None:
+            return None
+
+        for k, v in values.items():
+            if hasattr(existing, k):
+                setattr(existing, k, v)
+        existing.updated_at = datetime.now(timezone.utc)
+        await self.session.flush()
+        return self.to_domain(existing)
+
+    async def upsert_company(self, provider_id: UUID, values: dict[str, Any]) -> CompanyDomain:
+        updated = await self.update_company(provider_id, values)
+        if updated is not None:
+            return updated
+        return await self.create_company(provider_id, values)
+
+    async def delete_by_provider_id(self, provider_id: UUID) -> bool:
+        stmt = delete(self.model).where(self.model.provider_id == provider_id)
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        return bool(res.rowcount and res.rowcount > 0)

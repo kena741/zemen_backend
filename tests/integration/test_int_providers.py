@@ -2,8 +2,8 @@
 Integration tests: /api/v1/providers endpoints.
 
 Covers:
-  - Profile: GET /me, PATCH /me, PUT /me/fcm-token, DELETE /me
-  - Lookups: GET /resolve-id, GET /by-phone, GET /{provider_id}
+  - Profile: GET /me, PUT /me, DELETE /me
+  - Lookups: GET / (providerId or phone)
   - Company: GET /me/company, PUT /me/company
   - Handymen: GET /me/handymen, POST /me/handymen, GET /me/handymen/{id}, PATCH /me/handymen/{id}, DELETE /me/handymen/{id}
   - Documents: GET /me/documents, PUT /me/documents, DELETE /me/documents/{id}
@@ -53,7 +53,7 @@ async def test_update_provider_profile_200(provider_client):
         "lastName": "UpdatedLast",
         "address": "Bole Subcity, House 456",
     }
-    resp = await client.patch("/api/v1/providers/me", json=payload)
+    resp = await client.put("/api/v1/providers/me", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["firstName"] == "UpdatedProv"
@@ -64,7 +64,7 @@ async def test_update_provider_profile_200(provider_client):
 @pytest.mark.asyncio
 async def test_update_provider_fcm_token_200(provider_client):
     client, prov = provider_client
-    resp = await client.put("/api/v1/providers/me/fcm-token", json={"fcmToken": "prov_token_abc123"})
+    resp = await client.put("/api/v1/providers/me", json={"fcmToken": "prov_token_abc123"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(prov.id)
@@ -80,18 +80,9 @@ async def test_archive_provider_profile_200(provider_client):
 
 
 @pytest.mark.asyncio
-async def test_resolve_provider_id(provider_client):
-    client, prov = provider_client
-    resp = await client.get("/api/v1/providers/resolve-id")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["providerId"] == str(prov.id)
-
-
-@pytest.mark.asyncio
 async def test_get_provider_by_id_200(client: AsyncClient, seed_provider):
     prov, _, _, _ = await seed_provider()
-    resp = await client.get(f"/api/v1/providers/{prov.id}")
+    resp = await client.get("/api/v1/providers", params={"providerId": str(prov.id)})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(prov.id)
@@ -99,7 +90,7 @@ async def test_get_provider_by_id_200(client: AsyncClient, seed_provider):
 
 @pytest.mark.asyncio
 async def test_get_provider_by_id_404(client: AsyncClient):
-    resp = await client.get(f"/api/v1/providers/{uuid4()}")
+    resp = await client.get("/api/v1/providers", params={"providerId": str(uuid4())})
     assert resp.status_code == 404
 
 

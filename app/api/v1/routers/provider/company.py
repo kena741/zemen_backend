@@ -11,7 +11,7 @@ from app.api.v1.schemas.provider.company import CompanyOut, CompanyWrite
 from app.core.security.deps import RequireProvider
 from app.core.services.provider import ProviderCompanyService
 
-router = APIRouter(tags=["Provider Company"])
+router = APIRouter(prefix="/providers", tags=["Provider Company"])
 
 
 @router.post(

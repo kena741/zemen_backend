@@ -18,7 +18,7 @@ from app.api.v1.schemas.provider.documents import (
 from app.core.security.deps import RequireProvider
 from app.core.services.provider import ProviderDocumentService
 
-router = APIRouter(tags=["Provider Documents"])
+router = APIRouter(prefix="/providers", tags=["Provider Documents"])
 
 
 @router.get(

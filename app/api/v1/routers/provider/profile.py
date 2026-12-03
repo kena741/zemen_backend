@@ -12,7 +12,7 @@ from app.api.v1.schemas.provider.profile import ProviderOut, ProviderPatch
 from app.core.security.deps import RequireProvider
 from app.core.services.provider import ProviderProfileService
 
-router = APIRouter(tags=["Provider Profile"])
+router = APIRouter(prefix="/providers", tags=["Provider Profile"])
 
 
 @router.get(
@@ -65,7 +65,7 @@ async def archive_my_provider_profile(
 
 
 @router.get(
-    "/",
+    "",
     response_model=ProviderOut,
     operation_id="providers_lookup",
     summary="Lookup public provider profile by ID or phone number",

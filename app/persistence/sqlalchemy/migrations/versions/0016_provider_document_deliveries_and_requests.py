@@ -36,8 +36,14 @@ def upgrade() -> None:
     )
     op.add_column(
         "document_deliveries",
+        sa.Column("acknowledged_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.add_column(
+        "document_deliveries",
         sa.Column("responded_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.drop_column("document_deliveries", "channel")
+    op.drop_column("document_deliveries", "delivery_metadata")
 
     op.create_table(
         "provider_document_requests",
@@ -81,7 +87,16 @@ def downgrade() -> None:
         table_name="provider_document_requests",
     )
     op.drop_table("provider_document_requests")
+    op.add_column(
+        "document_deliveries",
+        sa.Column("delivery_metadata", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    )
+    op.add_column(
+        "document_deliveries",
+        sa.Column("channel", sa.Text(), nullable=True),
+    )
     op.drop_column("document_deliveries", "responded_at")
+    op.drop_column("document_deliveries", "acknowledged_at")
     op.drop_column("document_deliveries", "signed_document_url")
     op.drop_column("document_deliveries", "note")
     op.drop_column("document_deliveries", "status")

@@ -19,10 +19,17 @@ from app.domain.provider import (
     CompanyDomain,
     ProviderDomain,
 )
-from app.domain.verification import DocumentDeliveryDomain
+from app.domain.verification import (
+    DocumentDeliveryDomain,
+    ProviderDocumentRequestDomain,
+)
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_bank_repo import ProviderBankRepository
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
+from app.persistence.repositories.provider_document_request_repo import (
+    ProviderDocumentRequestRepository,
+)
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.models.identity import Provider
 from app.persistence.sqlalchemy.models.users import User
@@ -48,6 +55,8 @@ class ProviderAdminService:
         delivery_repo: DocumentDeliveryRepository,
         audit_service: AdminAuditService,
         fcm_service: FCMService | None = None,
+        doc_type_repo: DocumentTypeRepository | None = None,
+        request_repo: ProviderDocumentRequestRepository | None = None,
     ) -> None:
         self.provider_repo = provider_repo
         self.bank_repo = bank_repo
@@ -55,6 +64,8 @@ class ProviderAdminService:
         self.delivery_repo = delivery_repo
         self.audit_service = audit_service
         self.fcm_service = fcm_service or get_fcm_service()
+        self.doc_type_repo = doc_type_repo
+        self.request_repo = request_repo
 
     async def list_providers(self, include_archived: bool = True) -> list[ProviderDomain]:
         return await self.provider_repo.list_providers(include_archived=include_archived)
@@ -420,6 +431,7 @@ class ProviderAdminService:
         self,
         provider_id: UUID,
         document_id: UUID,
+        delivery_type: str = "keep_digital",
         note: str | None = None,
         ctx: AdminContext | None = None,
     ) -> tuple[DocumentDeliveryDomain, dict[str, Any]]:
@@ -430,11 +442,17 @@ class ProviderAdminService:
             recipient_type="provider",
             recipient_id=provider_id,
             sent_by=admin_id,
+            delivery_type=delivery_type,
+            note=note,
         )
 
         push_res: dict[str, Any] = {"sent": False}
         if provider.fcm_token:
-            title = "New Document Shared"
+            title = (
+                "Document Signature Required"
+                if delivery_type == "signature_required"
+                else "New Document Shared"
+            )
             body = f"Admin has shared '{delivery.document_title or 'a document'}' with you."
             push_res = await self.fcm_service.send_to_token(
                 token=provider.fcm_token,
@@ -447,7 +465,58 @@ class ProviderAdminService:
             action="create",
             resource_type="document_delivery",
             resource_id=str(delivery.id),
-            summary=f"Sent document '{delivery.document_title}' to provider {provider.full_name}",
+            summary=f"Sent document '{delivery.document_title}' ({delivery_type}) to provider {provider.full_name}",
             ctx=ctx,
         )
         return delivery, push_res
+
+    # Document Submission Requests
+    async def list_document_requests(self, provider_id: UUID) -> list[ProviderDocumentRequestDomain]:
+        await self.get_provider(provider_id)
+        assert self.request_repo is not None
+        return await self.request_repo.list_for_provider(provider_id)
+
+    async def create_document_request(
+        self,
+        provider_id: UUID,
+        document_id: UUID,
+        note: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> tuple[ProviderDocumentRequestDomain, dict[str, Any]]:
+        provider = await self.get_provider(provider_id)
+        if self.doc_type_repo is not None:
+            doc_type = await self.doc_type_repo.get_active_by_id(document_id)
+            if doc_type is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Document type '{document_id}' does not exist or is inactive.",
+                )
+
+        assert self.request_repo is not None
+        admin_id = ctx.admin_id if ctx else None
+        req = await self.request_repo.create_request(
+            provider_id=provider_id,
+            document_id=document_id,
+            requested_by=admin_id,
+            note=note,
+        )
+
+        push_res: dict[str, Any] = {"sent": False}
+        if provider.fcm_token:
+            title = "Document Submission Requested"
+            body = f"Admin requested '{req.document_name or 'a document'}' for verification."
+            push_res = await self.fcm_service.send_to_token(
+                token=provider.fcm_token,
+                title=title,
+                body=body,
+                data={"route": "/documents", "request_id": str(req.id)},
+            )
+
+        await self.audit_service.log_action(
+            action="create",
+            resource_type="provider_document_request",
+            resource_id=str(req.id),
+            summary=f"Requested document '{req.document_name or document_id}' from provider {provider.full_name}",
+            ctx=ctx,
+        )
+        return req, push_res

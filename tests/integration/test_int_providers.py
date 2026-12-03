@@ -188,9 +188,10 @@ async def test_provider_documents_empty(provider_client):
 
 
 @pytest.mark.asyncio
-async def test_submit_and_delete_documents(provider_client):
+async def test_submit_and_delete_documents(provider_client, seed_document):
     client, _ = provider_client
-    doc_id = uuid4()
+    doc = await seed_document()
+    doc_id = doc.id
     payload = {
         "providerName": "Test Provider",
         "providerEmail": "provider@test.com",

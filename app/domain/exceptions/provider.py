@@ -75,3 +75,38 @@ class CompanyValidationError(ValidationError):
 
     def __init__(self, message: str = "Company name is required.") -> None:
         super().__init__(message, details={"reason": "invalid_company_data"})
+
+
+class ProviderDocumentNotFoundError(EntityNotFoundError):
+    """Raised when a provider verification document cannot be found."""
+
+    def __init__(self, document_id: UUID | str) -> None:
+        super().__init__("VerifyDocument", str(document_id))
+
+
+class ProviderDocumentValidationError(ValidationError):
+    """Raised when a provider verification document payload is invalid."""
+
+    def __init__(self, message: str = "Invalid verification document payload.") -> None:
+        super().__init__(message, details={"reason": "invalid_provider_document"})
+
+
+class DocumentDeliveryNotFoundError(EntityNotFoundError):
+    """Raised when a document delivery for a provider cannot be found."""
+
+    def __init__(self, delivery_id: UUID | str) -> None:
+        super().__init__("DocumentDelivery", str(delivery_id))
+
+
+class DocumentDeliveryValidationError(ValidationError):
+    """Raised when a document delivery action is invalid for its delivery type or state."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, details={"reason": "invalid_document_delivery"})
+
+
+class DocumentRequestNotFoundError(EntityNotFoundError):
+    """Raised when a provider document request cannot be found."""
+
+    def __init__(self, request_id: UUID | str) -> None:
+        super().__init__("ProviderDocumentRequest", str(request_id))

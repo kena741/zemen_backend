@@ -433,7 +433,7 @@ async def seed_subcategory(db_session: AsyncSession):
 @pytest_asyncio.fixture
 async def seed_document(db_session: AsyncSession):
     """Factory: inserts a Document row and returns it."""
-    from app.persistence.sqlalchemy.models.admin import Document
+    from app.persistence.sqlalchemy.models.document import Document
 
     async def _create(
         name: str = "National ID",

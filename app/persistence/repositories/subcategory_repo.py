@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, update
 
 from app.domain.catalog import SubCategoryDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.admin import SubCategoryDocument
+from app.persistence.sqlalchemy.models.document import SubCategoryDocument
 from app.persistence.sqlalchemy.models.catalog import Category, SubCategory
 
 

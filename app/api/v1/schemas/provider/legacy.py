@@ -1,35 +1,12 @@
-"""Non-profile/non-company provider schemas (documents, payment methods) pending sub-domain split."""
+"""Non-profile/non-company/non-document provider schemas (payment methods) pending sub-domain split."""
 
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import UUID
 
 from pydantic import Field
 
 from app.api.v1.schemas.base import MobileApiSchema
-
-
-class ProviderDocumentOut(MobileApiSchema):
-    id: UUID
-    created_at: datetime = Field(serialization_alias="createdAt")
-    provider_id: UUID = Field(serialization_alias="providerId")
-    provider_name: str | None = Field(default=None, serialization_alias="providerName")
-    provider_email: str | None = Field(default=None, serialization_alias="providerEmail")
-    document_id: UUID | None = Field(default=None, serialization_alias="documentId")
-    document_image: str | None = Field(default=None, serialization_alias="documentImage")
-    is_verify: bool | None = Field(default=None, serialization_alias="isVerify")
-
-
-class ProviderDocumentWrite(MobileApiSchema):
-    document_id: UUID = Field(alias="documentId")
-    document_image: str = Field(alias="documentImage")
-
-
-class ProviderDocumentsBody(MobileApiSchema):
-    documents: list[ProviderDocumentWrite]
-    provider_name: str | None = Field(default=None, alias="providerName")
-    provider_email: str | None = Field(default=None, alias="providerEmail")
 
 
 class PaymentMethodOut(MobileApiSchema):

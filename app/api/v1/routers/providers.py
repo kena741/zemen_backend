@@ -13,20 +13,15 @@ from app.api.v1.schemas.handyman import HandymanCreate, HandymanOut, HandymanPat
 from app.api.v1.schemas.provider import (
     PaymentMethodOut,
     PaymentMethodWrite,
-    ProviderDocumentOut,
-    ProviderDocumentsBody,
 )
 from app.core.security.deps import RequireProvider
 from app.core.services import provider_payment_methods
 from app.core.services.handyman_service import HandymanService
-from app.core.services.provider_documents import ProviderDocumentService
 from app.core.services.provider_payment_methods import PaymentMethodConflict
 from app.core.services.provider_service_mgmt import ProviderServiceManagementService
-from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.handyman_repo import HandymanRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
-from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
 
 router = APIRouter(prefix="/providers", tags=["Providers"])
@@ -36,15 +31,6 @@ def get_handyman_service(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> HandymanService:
     return HandymanService(HandymanRepository(db))
-
-
-def get_provider_document_service(
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> ProviderDocumentService:
-    return ProviderDocumentService(
-        verify_repo=VerifyDocumentRepository(db),
-        doc_type_repo=DocumentTypeRepository(db),
-    )
 
 
 def get_provider_service_management(
@@ -139,61 +125,6 @@ async def delete_my_handyman(
 ) -> None:
     assert ctx.provider_id is not None
     await service.delete_handyman(handyman_id, ctx.provider_id)
-
-
-# ======================== Verification Document Endpoints ========================
-
-
-@router.get(
-    "/me/documents",
-    response_model=list[ProviderDocumentOut],
-    summary="List verification documents submitted by the provider",
-)
-async def list_my_documents(
-    ctx: RequireProvider,
-    service: Annotated[ProviderDocumentService, Depends(get_provider_document_service)],
-) -> list[ProviderDocumentOut]:
-    assert ctx.provider_id is not None
-    rows = await service.list_provider_documents(ctx.provider_id)
-    return [ProviderDocumentOut.model_validate(r) for r in rows]
-
-
-@router.put(
-    "/me/documents",
-    response_model=list[ProviderDocumentOut],
-    summary="Submit or replace verification documents",
-)
-async def submit_my_documents(
-    body: ProviderDocumentsBody,
-    ctx: RequireProvider,
-    service: Annotated[ProviderDocumentService, Depends(get_provider_document_service)],
-) -> list[ProviderDocumentOut]:
-    assert ctx.provider_id is not None
-    out = []
-    for doc in body.documents:
-        item = await service.submit_document(
-            provider_id=ctx.provider_id,
-            document_id=doc.document_id,
-            document_image=doc.document_image,
-            provider_name=body.provider_name,
-            provider_email=body.provider_email,
-        )
-        out.append(item)
-    return [ProviderDocumentOut.model_validate(r) for r in out]
-
-
-@router.delete(
-    "/me/documents/{document_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a single verification document",
-)
-async def delete_my_document(
-    document_id: UUID,
-    ctx: RequireProvider,
-    service: Annotated[ProviderDocumentService, Depends(get_provider_document_service)],
-) -> None:
-    assert ctx.provider_id is not None
-    await service.delete_document(ctx.provider_id, document_id)
 
 
 # ======================== Provider Payment Method Endpoints ========================

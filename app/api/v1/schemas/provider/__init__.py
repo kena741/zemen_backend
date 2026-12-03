@@ -4,12 +4,17 @@ from app.api.v1.schemas.provider.company import (
     CompanyOut,
     CompanyWrite,
 )
+from app.api.v1.schemas.provider.documents import (
+    ProviderDeliveryOut,
+    ProviderDocumentOut,
+    ProviderDocumentRequestOut,
+    ProviderDocumentsBody,
+    ProviderDocumentWrite,
+    SignedDeliveryUploadBody,
+)
 from app.api.v1.schemas.provider.legacy import (
     PaymentMethodOut,
     PaymentMethodWrite,
-    ProviderDocumentOut,
-    ProviderDocumentsBody,
-    ProviderDocumentWrite,
 )
 from app.api.v1.schemas.provider.profile import (
     ProviderOut,
@@ -21,9 +26,12 @@ __all__ = [
     "CompanyWrite",
     "PaymentMethodOut",
     "PaymentMethodWrite",
+    "ProviderDeliveryOut",
     "ProviderDocumentOut",
+    "ProviderDocumentRequestOut",
     "ProviderDocumentWrite",
     "ProviderDocumentsBody",
     "ProviderOut",
     "ProviderPatch",
+    "SignedDeliveryUploadBody",
 ]

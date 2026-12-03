@@ -191,12 +191,18 @@ class DocumentDeliveryItemResponse(BaseModel):
     document_id: UUID = Field(serialization_alias="documentId")
     recipient_type: str = Field(serialization_alias="recipientType")
     recipient_id: UUID = Field(serialization_alias="recipientId")
+    delivery_type: str = Field(default="keep_digital", serialization_alias="deliveryType")
+    status: str = "sent"
+    note: str | None = None
+    signed_document_url: str | None = Field(default=None, serialization_alias="signedDocumentUrl")
     sent_by: UUID | None = Field(default=None, serialization_alias="sentBy")
     sent_at: datetime = Field(serialization_alias="sentAt")
     acknowledged_at: datetime | None = Field(default=None, serialization_alias="acknowledgedAt")
+    responded_at: datetime | None = Field(default=None, serialization_alias="respondedAt")
     document_title: str | None = Field(default=None, serialization_alias="documentTitle")
     document_category: str | None = Field(default=None, serialization_alias="documentCategory")
     file_name: str | None = Field(default=None, serialization_alias="fileName")
+    storage_path: str | None = Field(default=None, serialization_alias="storagePath")
 
 
 class DocumentDeliveryListResponse(BaseModel):
@@ -205,6 +211,31 @@ class DocumentDeliveryListResponse(BaseModel):
 
 class DocumentDeliverySendResponse(BaseModel):
     delivery: DocumentDeliveryItemResponse
+    push: dict[str, Any]
+
+
+class DocumentRequestItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: UUID
+    provider_id: UUID = Field(serialization_alias="providerId")
+    document_id: UUID = Field(serialization_alias="documentId")
+    requested_by: UUID | None = Field(default=None, serialization_alias="requestedBy")
+    note: str | None = None
+    status: str
+    verify_document_id: UUID | None = Field(default=None, serialization_alias="verifyDocumentId")
+    created_at: datetime | None = Field(default=None, serialization_alias="createdAt")
+    updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
+    document_name: str | None = Field(default=None, serialization_alias="documentName")
+    document_description: str | None = Field(default=None, serialization_alias="documentDescription")
+
+
+class DocumentRequestListResponse(BaseModel):
+    requests: list[DocumentRequestItemResponse]
+
+
+class DocumentRequestSendResponse(BaseModel):
+    request: DocumentRequestItemResponse
     push: dict[str, Any]
 
 

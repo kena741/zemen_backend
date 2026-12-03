@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 
 from app.domain.settings import NavActionCountsDomain
-from app.persistence.sqlalchemy.models.admin import VerifyDocument
+from app.persistence.sqlalchemy.models.document import VerifyDocument
 from app.persistence.sqlalchemy.models.booking import BookedService, JobRequest
 from app.persistence.sqlalchemy.models.catalog import Service
 from app.persistence.sqlalchemy.models.finance import WithdrawalHistory

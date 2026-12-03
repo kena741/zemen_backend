@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.admin.requests.providers import (
     ArchiveProviderRequest,
+    CreateDocumentRequestBody,
     CreateProviderRequest,
     InitiateActivationPaymentRequest,
     LogPastHireRequest,
@@ -30,6 +31,9 @@ from app.api.v1.schemas.admin.responses.providers import (
     DocumentDeliveryItemResponse,
     DocumentDeliveryListResponse,
     DocumentDeliverySendResponse,
+    DocumentRequestItemResponse,
+    DocumentRequestListResponse,
+    DocumentRequestSendResponse,
     ProviderArchiveResponse,
     ProviderBookingHistoryItemResponse,
     ProviderBookingHistoryResponse,
@@ -55,9 +59,13 @@ from app.core.services.admin.provider_hire_service import ProviderHireAdminServi
 from app.core.services.admin.provider_service import ProviderAdminService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_bank_repo import ProviderBankRepository
 from app.persistence.repositories.provider_booking_repo import ProviderBookingRepository
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
+from app.persistence.repositories.provider_document_request_repo import (
+    ProviderDocumentRequestRepository,
+)
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.provider_wallet_repo import ProviderWalletRepository
 from app.persistence.sqlalchemy.deps import get_db
@@ -102,6 +110,8 @@ def _get_services(
         company_repo=comp_repo,
         delivery_repo=deliv_repo,
         audit_service=audit_service,
+        doc_type_repo=DocumentTypeRepository(db),
+        request_repo=ProviderDocumentRequestRepository(db),
     )
     hire_service = ProviderHireAdminService(
         booking_repo=booking_repo,
@@ -468,11 +478,55 @@ async def send_document_delivery(
     delivery, push_res = await prov_service.send_document_delivery(
         provider_id=provider_id,
         document_id=body.document_id,
+        delivery_type=body.delivery_type,
         note=body.note,
         ctx=ctx,
     )
     return DocumentDeliverySendResponse(
         delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=push_res,
+    )
+
+
+@router.get(
+    "/providers/{provider_id}/document-requests",
+    response_model=DocumentRequestListResponse,
+    operation_id="admin_providers_list_document_requests",
+    summary="List document submission requests for provider",
+)
+async def list_document_requests(
+    provider_id: UUID,
+    _: CanReadProviders,
+    db: Db,
+) -> DocumentRequestListResponse:
+    prov_service, _, _, _ = _get_services(db)
+    requests = await prov_service.list_document_requests(provider_id)
+    return DocumentRequestListResponse(
+        requests=[DocumentRequestItemResponse.model_validate(r) for r in requests]
+    )
+
+
+@router.post(
+    "/providers/{provider_id}/document-requests",
+    response_model=DocumentRequestSendResponse,
+    operation_id="admin_providers_create_document_request",
+    summary="Request provider to submit a verification document type",
+)
+async def create_document_request(
+    provider_id: UUID,
+    body: CreateDocumentRequestBody,
+    ctx: CanWriteProviders,
+    db: Db,
+) -> DocumentRequestSendResponse:
+    prov_service, _, _, _ = _get_services(db)
+    req, push_res = await prov_service.create_document_request(
+        provider_id=provider_id,
+        document_id=body.document_id,
+        note=body.note,
+        ctx=ctx,
+    )
+    return DocumentRequestSendResponse(
+        request=DocumentRequestItemResponse.model_validate(req),
         push=push_res,
     )
 

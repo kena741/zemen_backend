@@ -9,10 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.services.provider import (
     ProviderCompanyService,
+    ProviderDocumentService,
     ProviderProfileService,
 )
+from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
+from app.persistence.repositories.provider_document_request_repo import (
+    ProviderDocumentRequestRepository,
+)
 from app.persistence.repositories.provider_repo import ProviderRepository
+from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
 
 
@@ -26,3 +33,15 @@ def get_provider_company_service(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ProviderCompanyService:
     return ProviderCompanyService(company_repo=ProviderCompanyRepository(db))
+
+
+def get_provider_document_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderDocumentService:
+    return ProviderDocumentService(
+        verify_repo=VerifyDocumentRepository(db),
+        doc_type_repo=DocumentTypeRepository(db),
+        provider_repo=ProviderRepository(db),
+        delivery_repo=DocumentDeliveryRepository(db),
+        request_repo=ProviderDocumentRequestRepository(db),
+    )

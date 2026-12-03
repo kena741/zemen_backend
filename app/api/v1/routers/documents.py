@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.base import MobileApiSchema
-from app.core.services.provider_documents import ProviderDocumentService
+from app.core.services.provider import ProviderDocumentService
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db

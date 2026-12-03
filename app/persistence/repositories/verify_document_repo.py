@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, update
 
 from app.domain.verification import VerifyDocumentDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.admin import Document, SubCategoryDocument, VerifyDocument
+from app.persistence.sqlalchemy.models.document import Document, SubCategoryDocument, VerifyDocument
 from app.persistence.sqlalchemy.models.catalog import SubCategory
 
 
@@ -173,6 +173,19 @@ class VerifyDocumentRepository(BaseRepository[VerifyDocument, VerifyDocumentDoma
     async def get_subcategories_for_document(self, document_id: UUID) -> list[UUID]:
         stmt = select(SubCategoryDocument.sub_category_id).where(
             SubCategoryDocument.document_id == document_id
+        )
+        res = await self.session.execute(stmt)
+        return [row[0] for row in res.all()]
+
+    async def get_approved_subcategory_ids(self, provider_id: UUID) -> list[UUID]:
+        stmt = (
+            select(SubCategoryDocument.sub_category_id)
+            .join(VerifyDocument, VerifyDocument.document_id == SubCategoryDocument.document_id)
+            .where(
+                VerifyDocument.provider_id == provider_id,
+                VerifyDocument.is_verify.is_(True),
+            )
+            .distinct()
         )
         res = await self.session.execute(stmt)
         return [row[0] for row in res.all()]

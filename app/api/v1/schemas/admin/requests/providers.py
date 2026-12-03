@@ -96,6 +96,17 @@ class SendDocumentDeliveryRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     document_id: UUID = Field(alias="documentId")
+    delivery_type: Literal["keep_digital", "signature_required"] = Field(
+        default="keep_digital",
+        alias="deliveryType",
+    )
+    note: str | None = None
+
+
+class CreateDocumentRequestBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    document_id: UUID = Field(alias="documentId")
     note: str | None = None
 
 

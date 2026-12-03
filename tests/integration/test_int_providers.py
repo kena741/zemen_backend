@@ -2,8 +2,8 @@
 Integration tests: /api/v1/providers endpoints.
 
 Covers:
-  - Profile: GET /me, PATCH /me, PUT /me/fcm-token, DELETE /me
-  - Lookups: GET /resolve-id, GET /by-phone, GET /{provider_id}
+  - Profile: GET /me, PUT /me, DELETE /me
+  - Lookups: GET / (providerId or phone)
   - Company: GET /me/company, PUT /me/company
   - Handymen: GET /me/handymen, POST /me/handymen, GET /me/handymen/{id}, PATCH /me/handymen/{id}, DELETE /me/handymen/{id}
   - Documents: GET /me/documents, PUT /me/documents, DELETE /me/documents/{id}
@@ -53,7 +53,7 @@ async def test_update_provider_profile_200(provider_client):
         "lastName": "UpdatedLast",
         "address": "Bole Subcity, House 456",
     }
-    resp = await client.patch("/api/v1/providers/me", json=payload)
+    resp = await client.put("/api/v1/providers/me", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["firstName"] == "UpdatedProv"
@@ -64,7 +64,7 @@ async def test_update_provider_profile_200(provider_client):
 @pytest.mark.asyncio
 async def test_update_provider_fcm_token_200(provider_client):
     client, prov = provider_client
-    resp = await client.put("/api/v1/providers/me/fcm-token", json={"fcmToken": "prov_token_abc123"})
+    resp = await client.put("/api/v1/providers/me", json={"fcmToken": "prov_token_abc123"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(prov.id)
@@ -80,18 +80,9 @@ async def test_archive_provider_profile_200(provider_client):
 
 
 @pytest.mark.asyncio
-async def test_resolve_provider_id(provider_client):
-    client, prov = provider_client
-    resp = await client.get("/api/v1/providers/resolve-id")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["providerId"] == str(prov.id)
-
-
-@pytest.mark.asyncio
 async def test_get_provider_by_id_200(client: AsyncClient, seed_provider):
     prov, _, _, _ = await seed_provider()
-    resp = await client.get(f"/api/v1/providers/{prov.id}")
+    resp = await client.get("/api/v1/providers", params={"providerId": str(prov.id)})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(prov.id)
@@ -99,8 +90,29 @@ async def test_get_provider_by_id_200(client: AsyncClient, seed_provider):
 
 @pytest.mark.asyncio
 async def test_get_provider_by_id_404(client: AsyncClient):
-    resp = await client.get(f"/api/v1/providers/{uuid4()}")
+    resp = await client.get("/api/v1/providers", params={"providerId": str(uuid4())})
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_provider_by_phone_and_missing_params(client: AsyncClient, seed_provider):
+    prov, _, _, _ = await seed_provider()
+    resp = await client.get("/api/v1/providers", params={"phone": prov.phone_number})
+    assert resp.status_code == 200
+    assert resp.json()["id"] == str(prov.id)
+
+    missing_resp = await client.get("/api/v1/providers", params={"phone": "+251999999999"})
+    assert missing_resp.status_code == 404
+
+    no_params = await client.get("/api/v1/providers")
+    assert no_params.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_update_provider_profile_validation_422(provider_client):
+    client, _ = provider_client
+    assert (await client.put("/api/v1/providers/me", json={"phoneNumber": "   "})).status_code == 422
+    assert (await client.put("/api/v1/providers/me", json={"fcmToken": "   "})).status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +145,33 @@ async def test_upsert_provider_company(provider_client):
     get_resp = await client.get("/api/v1/providers/me/company")
     assert get_resp.status_code == 200
     assert get_resp.json()["companyName"] == "Alpha Cleaners PLC"
+
+
+@pytest.mark.asyncio
+async def test_provider_company_full_crud(provider_client):
+    client, _ = provider_client
+
+    # Missing name -> 422
+    bad_resp = await client.post("/api/v1/providers/me/company", json={"industry": "Cleaning"})
+    assert bad_resp.status_code == 422
+
+    # Create -> 201
+    create_resp = await client.post(
+        "/api/v1/providers/me/company",
+        json={"name": "Beta Services", "website": ""},
+    )
+    assert create_resp.status_code == 201
+    assert create_resp.json()["name"] == "Beta Services"
+    assert create_resp.json()["website"] is None
+
+    # Duplicate create -> 409
+    dup_resp = await client.post("/api/v1/providers/me/company", json={"name": "Dup"})
+    assert dup_resp.status_code == 409
+
+    # Delete -> 204, second delete -> 404
+    del_resp = await client.delete("/api/v1/providers/me/company")
+    assert del_resp.status_code == 204
+    assert (await client.delete("/api/v1/providers/me/company")).status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -197,9 +236,10 @@ async def test_provider_documents_empty(provider_client):
 
 
 @pytest.mark.asyncio
-async def test_submit_and_delete_documents(provider_client):
+async def test_submit_and_delete_documents(provider_client, seed_document):
     client, _ = provider_client
-    doc_id = uuid4()
+    doc = await seed_document()
+    doc_id = doc.id
     payload = {
         "providerName": "Test Provider",
         "providerEmail": "provider@test.com",
@@ -219,6 +259,136 @@ async def test_submit_and_delete_documents(provider_client):
     # Delete document
     del_resp = await client.delete(f"/api/v1/providers/me/documents/{doc_id}")
     assert del_resp.status_code == 204
+    assert (await client.delete(f"/api/v1/providers/me/documents/{doc_id}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_submit_invalid_document_type_422(provider_client):
+    client, _ = provider_client
+    resp = await client.put(
+        "/api/v1/providers/me/documents",
+        json={"documents": [{"documentId": str(uuid4()), "documentImage": "https://example.com/a.jpg"}]},
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_provider_document_deliveries_and_requests_real_db(
+    provider_client, db_session, seed_document
+):
+    from datetime import datetime, timezone
+    from app.persistence.sqlalchemy.models.document import (
+        AdminDocument,
+        DocumentDelivery,
+        ProviderDocumentRequest,
+    )
+
+    client, prov = provider_client
+    now = datetime.now(timezone.utc)
+
+    # Seed AdminDocuments & DocumentDeliveries (keep_digital + signature_required)
+    admin_doc_keep = AdminDocument(
+        id=uuid4(),
+        title="Tax Guide",
+        category="guide",
+        storage_path="admin/tax_guide.pdf",
+        file_name="tax_guide.pdf",
+        mime_type="application/pdf",
+        created_at=now,
+        updated_at=now,
+    )
+    admin_doc_sign = AdminDocument(
+        id=uuid4(),
+        title="Service Agreement",
+        category="agreement",
+        storage_path="admin/agreement.pdf",
+        file_name="agreement.pdf",
+        mime_type="application/pdf",
+        created_at=now,
+        updated_at=now,
+    )
+    keep_delivery = DocumentDelivery(
+        id=uuid4(),
+        document_id=admin_doc_keep.id,
+        recipient_type="provider",
+        recipient_id=prov.id,
+        delivery_type="keep_digital",
+        status="sent",
+        note="Keep for your records",
+        sent_at=now,
+    )
+    sign_delivery = DocumentDelivery(
+        id=uuid4(),
+        document_id=admin_doc_sign.id,
+        recipient_type="provider",
+        recipient_id=prov.id,
+        delivery_type="signature_required",
+        status="sent",
+        note="Please sign and upload",
+        sent_at=now,
+    )
+    doc_type = await seed_document(name="Renewed Trade License")
+    doc_req = ProviderDocumentRequest(
+        id=uuid4(),
+        provider_id=prov.id,
+        document_id=doc_type.id,
+        note="Please upload renewed license",
+        status="pending",
+        created_at=now,
+        updated_at=now,
+    )
+    db_session.add_all([admin_doc_keep, admin_doc_sign, keep_delivery, sign_delivery, doc_req])
+    await db_session.flush()
+
+    # 1. List deliveries
+    deliv_resp = await client.get("/api/v1/providers/me/document-deliveries")
+    assert deliv_resp.status_code == 200
+    assert len(deliv_resp.json()) == 2
+
+    # 2. Acknowledge keep_digital & reject upload-signed on keep_digital
+    ack_resp = await client.post(
+        f"/api/v1/providers/me/document-deliveries/{keep_delivery.id}/acknowledge"
+    )
+    assert ack_resp.status_code == 200
+    assert ack_resp.json()["status"] == "acknowledged"
+
+    bad_sign = await client.post(
+        f"/api/v1/providers/me/document-deliveries/{keep_delivery.id}/upload-signed",
+        json={"signedDocumentUrl": "https://cdn.example.com/signed.pdf"},
+    )
+    assert bad_sign.status_code == 422
+
+    # 3. Upload signed for signature_required
+    sign_resp = await client.post(
+        f"/api/v1/providers/me/document-deliveries/{sign_delivery.id}/upload-signed",
+        json={"signedDocumentUrl": "https://cdn.example.com/signed_agreement.pdf"},
+    )
+    assert sign_resp.status_code == 200
+    assert sign_resp.json()["status"] == "signed_uploaded"
+    assert sign_resp.json()["signedDocumentUrl"] == "https://cdn.example.com/signed_agreement.pdf"
+
+    # 4. Document submission request -> upload -> auto-transitions to submitted
+    req_resp = await client.get("/api/v1/providers/me/document-requests")
+    assert req_resp.status_code == 200
+    assert len(req_resp.json()) == 1
+    assert req_resp.json()[0]["documentName"] == "Renewed Trade License"
+
+    submit_resp = await client.put(
+        "/api/v1/providers/me/documents",
+        json={
+            "documents": [
+                {"documentId": str(doc_type.id), "documentImage": "https://cdn.example.com/license.jpg"}
+            ]
+        },
+    )
+    assert submit_resp.status_code == 200
+
+    assert (await client.get("/api/v1/providers/me/document-requests")).json() == []
+    submitted_reqs = (
+        await client.get("/api/v1/providers/me/document-requests", params={"status": "submitted"})
+    ).json()
+    assert len(submitted_reqs) == 1
+    assert submitted_reqs[0]["verifyDocumentId"] == submit_resp.json()[0]["id"]
 
 
 # ---------------------------------------------------------------------------

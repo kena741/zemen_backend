@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.domain.document import AdminInternalDocumentDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.admin import AdminDocument
+from app.persistence.sqlalchemy.models.document import AdminDocument
 
 
 class AdminInternalDocumentRepository(BaseRepository[AdminDocument, AdminInternalDocumentDomain]):

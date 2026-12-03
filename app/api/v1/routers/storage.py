@@ -11,9 +11,10 @@ from pydantic import Field
 
 from app.api.v1.schemas.base import MobileApiSchema
 from app.config import settings
+from app.core.security.deps import get_auth_context
 from app.core.storage.gcs import GCSStorageService, storage_service
 
-router = APIRouter(tags=["Storage"])
+router = APIRouter(tags=["Storage"], dependencies=[Depends(get_auth_context)])
 
 
 def get_storage_service() -> GCSStorageService:

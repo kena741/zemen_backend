@@ -7,8 +7,9 @@ from fastapi.testclient import TestClient
 from app.api import create_app
 from app.core.security.deps import AuthContext, get_auth_context
 from app.core.services.profile_service import filter_customer_patch, filter_provider_patch
-from app.core.services.provider_documents import upsert_documents
+from app.core.services.provider import ProviderDocumentService
 from app.core.services.service_likes import set_like
+from app.domain.verification import VerifyDocumentDomain
 from app.persistence.sqlalchemy.deps import get_db
 
 
@@ -105,25 +106,45 @@ def test_like_toggles_only_the_caller():
     assert other in out.liked_user
 
 
-def test_document_upsert_forces_unverified_and_skips_unknown_types():
+def test_document_submit_sets_pending_verification():
+    from datetime import datetime, timezone
+
     provider_id = uuid4()
-    known = uuid4()
-    unknown = uuid4()
-    db = _Db([_Rows(scalar=known), _Rows(), _Rows(scalar=None)])
+    doc_id = uuid4()
+
+    class _FakeVerifyRepo:
+        async def replace_document_for_provider(
+            self, *, provider_id, document_id, document_image, provider_name=None, provider_email=None
+        ):
+            return VerifyDocumentDomain(
+                id=uuid4(),
+                provider_id=provider_id,
+                created_at=datetime.now(timezone.utc),
+                provider_name=provider_name,
+                provider_email=provider_email,
+                document_id=document_id,
+                document_image=document_image,
+                is_verify=None,
+            )
+
+    class _FakeDocTypeRepo:
+        async def get_active_by_id(self, doc_id):
+            return SimpleNamespace(id=doc_id, name="National ID", active=True)
+
+    svc = ProviderDocumentService(
+        verify_repo=_FakeVerifyRepo(),
+        doc_type_repo=_FakeDocTypeRepo(),  # type: ignore[arg-type]
+    )
     rows = asyncio.run(
-        upsert_documents(
-            db,
+        svc.submit_documents(
             provider_id=provider_id,
             provider_name="P",
             provider_email="p@x.com",
-            items=[
-                {"document_id": known, "document_image": "path/a.jpg", "is_verify": True},
-                {"document_id": unknown, "document_image": "path/b.jpg"},
-            ],
+            documents=[(doc_id, "path/a.jpg")],
         )
     )
     assert len(rows) == 1
-    assert rows[0].is_verify is False
+    assert rows[0].is_verify is None
     assert rows[0].provider_id == provider_id
 
 

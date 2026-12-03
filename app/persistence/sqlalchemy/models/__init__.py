@@ -1,10 +1,13 @@
 from app.persistence.sqlalchemy.models.admin import (
     Admin,
     AdminActivityLog,
-    AdminDocument,
     AdminRole,
+)
+from app.persistence.sqlalchemy.models.document import (
+    AdminDocument,
     Document,
     DocumentDelivery,
+    ProviderDocumentRequest,
     SubCategoryDocument,
     VerifyDocument,
 )
@@ -114,6 +117,7 @@ __all__ = [
     "ProviderAvailabilityWeekly",
     "ProviderBlockedDate",
     "ProviderCustomer",
+    "ProviderDocumentRequest",
     "ProviderPaymentMethod",
     "ReviewCustomer",
     "Service",

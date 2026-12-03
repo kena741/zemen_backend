@@ -78,6 +78,7 @@ def test_reviews_endpoints(api_client, mock_review_service):
 
 def test_storage_upload_endpoint(api_client):
     from app.api.v1.routers.storage import get_storage_service
+    from app.core.security.deps import AuthContext, get_auth_context
 
     client = api_client()
     mock_storage = AsyncMock()
@@ -88,6 +89,9 @@ def test_storage_upload_endpoint(api_client):
     mock_storage.delete_file_async.return_value = True
 
     client.app.dependency_overrides[get_storage_service] = lambda: mock_storage
+    client.app.dependency_overrides[get_auth_context] = lambda: AuthContext(
+        user_id=uuid4(), email="user@example.com", roles=["provider"]
+    )
 
     file_bytes = b"fake-image-binary-data"
     files = {"file": ("test_proof.png", BytesIO(file_bytes), "image/png")}

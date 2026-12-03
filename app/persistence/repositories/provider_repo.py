@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 
+from app.core.utils.phone import get_phone_search_variants, normalize_ethiopian_phone
 from app.domain.provider import ProviderDomain
 from app.persistence.repositories.base import BaseRepository
 from app.persistence.sqlalchemy.models.catalog import Service
@@ -120,7 +121,6 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
         return self.to_domain(entity) if entity else None
 
     async def get_by_phone(self, phone: str) -> ProviderDomain | None:
-        from app.core.utils.phone import get_phone_search_variants
         variants = get_phone_search_variants(phone)
         stmt = (
             select(self.model)
@@ -137,19 +137,21 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
         await self.session.flush()
         return self.to_domain(entity)
 
-    async def update_fcm_token(self, provider_id: UUID, fcm_token: str) -> None:
+    async def update_fcm_token(self, provider_id: UUID, fcm_token: str) -> bool:
         stmt = (
             update(self.model)
             .where(self.model.id == provider_id)
+            .where(self.model.archived_at.is_(None))
             .values(fcm_token=fcm_token, updated_at=datetime.now(timezone.utc))
+            .returning(self.model.id)
         )
-        await self.session.execute(stmt)
+        res = await self.session.execute(stmt)
         await self.session.flush()
+        return res.scalar_one_or_none() is not None
 
     async def update_provider(self, provider_id: UUID, values: dict[str, Any]) -> ProviderDomain | None:
         clean = {k: v for k, v in values.items() if hasattr(self.model, k) and v is not None}
         if "phone_number" in clean:
-            from app.core.utils.phone import normalize_ethiopian_phone
             clean["phone_number"] = normalize_ethiopian_phone(clean["phone_number"])
         clean["updated_at"] = datetime.now(timezone.utc)
         stmt = (
@@ -198,6 +200,7 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             .returning(self.model)
         )
         res = await self.session.execute(stmt)
+        await self.session.flush()
         updated = res.scalar_one_or_none()
         return self.to_domain(updated) if updated else None
 

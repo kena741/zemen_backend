@@ -154,8 +154,16 @@ async def test_telegram_leaderboard_200(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_storage_upload_and_delete(client: AsyncClient):
+async def test_storage_upload_requires_auth(client: AsyncClient):
+    files = {"file": ("test.png", b"\x89PNG\r\n\x1a\nfakeimagecontent", "image/png")}
+    resp = await client.post("/api/v1/storage/upload", files=files)
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_storage_upload_and_delete(customer_client):
     """POST /api/v1/storage/upload and DELETE /api/v1/storage/delete with mocked GCS."""
+    client, _ = customer_client
     with patch(
         "app.core.storage.gcs.GCSStorageService.upload_bytes_async",
         new_callable=AsyncMock,

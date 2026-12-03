@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from pydantic import Field, field_validator
 
 from app.api.v1.routers.storage import (
     BatchUploadResponse,
@@ -14,6 +16,7 @@ from app.api.v1.routers.storage import (
     FileUploadResponse,
     get_storage_service,
 )
+from app.api.v1.schemas.base import MobileApiSchema
 from app.config import settings
 from app.core.security.admin_deps import RequireAdmin
 from app.core.storage.gcs import GCSStorageService
@@ -21,6 +24,32 @@ from app.core.storage.gcs import GCSStorageService
 router = APIRouter(prefix="/admin/storage", tags=["admin-storage"])
 
 Storage = Annotated[GCSStorageService, Depends(get_storage_service)]
+
+_BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$")
+
+
+class CreateBucketRequest(MobileApiSchema):
+    bucket_name: str
+    location: str = "US"
+    public_read: bool = False
+    uniform_bucket_level_access: bool = True
+
+    @field_validator("bucket_name")
+    @classmethod
+    def _validate_bucket_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not _BUCKET_NAME_RE.match(cleaned):
+            raise ValueError(
+                "Bucket name must be 3-63 characters using lowercase letters, digits, '.', '_', or '-'."
+            )
+        return cleaned
+
+
+class CreateBucketResponse(MobileApiSchema):
+    name: str
+    location: str
+    public_read: bool = Field(serialization_alias="publicRead")
+    uniform_bucket_level_access: bool = Field(serialization_alias="uniformBucketLevelAccess")
 
 
 @router.post(
@@ -124,3 +153,24 @@ async def admin_delete_file(
     target_bucket = bucket or settings.GCS_DEFAULT_BUCKET
     deleted = await service.delete_file_async(destination_path=path, bucket_name=target_bucket)
     return DeleteFileResponse(deleted=deleted, path=path)
+
+
+@router.post(
+    "/buckets",
+    response_model=CreateBucketResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="admin_storage_create_bucket",
+    summary="Create a Google Cloud Storage bucket (admin)",
+)
+async def admin_create_bucket(
+    body: CreateBucketRequest,
+    _: RequireAdmin,
+    service: Storage,
+) -> CreateBucketResponse:
+    result = await service.create_bucket_async(
+        bucket_name=body.bucket_name,
+        location=body.location,
+        public_read=body.public_read,
+        uniform_bucket_level_access=body.uniform_bucket_level_access,
+    )
+    return CreateBucketResponse.model_validate(result)

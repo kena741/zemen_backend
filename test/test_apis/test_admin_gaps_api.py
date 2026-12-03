@@ -286,6 +286,52 @@ def test_admin_storage_upload_api(api_client, super_admin_context):
     assert body["path"].startswith("services/")
 
 
+def test_admin_storage_create_bucket_api(api_client, super_admin_context):
+    from app.api.v1.routers.admin.storage import get_storage_service
+    from app.domain.exceptions import EntityConflictError
+
+    mock_service = MagicMock()
+    mock_service.create_bucket_async = AsyncMock(
+        return_value={
+            "name": "zemen_services",
+            "location": "US",
+            "public_read": True,
+            "uniform_bucket_level_access": True,
+        }
+    )
+
+    client = api_client(admin_context=super_admin_context, db_session=ApiTestDbSession())
+    client.app.dependency_overrides[get_storage_service] = lambda: mock_service
+
+    # Valid create -> 201
+    res = client.post(
+        "/api/v1/admin/storage/buckets",
+        json={"bucketName": "zemen_services", "location": "US", "publicRead": True},
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["name"] == "zemen_services"
+    assert body["publicRead"] is True
+    assert body["uniformBucketLevelAccess"] is True
+
+    # Invalid bucket name -> 422
+    bad_res = client.post(
+        "/api/v1/admin/storage/buckets",
+        json={"bucketName": "INVALID_UPPERCASE"},
+    )
+    assert bad_res.status_code == 422
+
+    # Duplicate bucket -> 409
+    mock_service.create_bucket_async = AsyncMock(
+        side_effect=EntityConflictError("Bucket 'zemen_services' already exists.")
+    )
+    dup_res = client.post(
+        "/api/v1/admin/storage/buckets",
+        json={"bucketName": "zemen_services"},
+    )
+    assert dup_res.status_code == 409
+
+
 def test_admin_services_create_api(api_client, super_admin_context):
     provider_id = uuid4()
     category_id = uuid4()

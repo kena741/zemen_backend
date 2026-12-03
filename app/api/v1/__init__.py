@@ -44,7 +44,6 @@ api_v1_router.include_router(telegram.router)
 api_v1_router.include_router(wallet.router)
 api_v1_router.include_router(payments.router)
 api_v1_router.include_router(storage.router, prefix="/storage", tags=["Storage"])
-api_v1_router.include_router(storage.router, prefix="/media", tags=["Media"])
 api_v1_router.include_router(admin.router)
 
 

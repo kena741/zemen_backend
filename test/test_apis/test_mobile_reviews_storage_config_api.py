@@ -123,12 +123,6 @@ def test_storage_upload_endpoint(api_client):
     assert res_del_url.status_code == 200
     assert res_del_url.json()["deleted"] is True
 
-    # 4. Media alias endpoint
-    files_media = {"file": ("avatar.png", BytesIO(b"avatar-data"), "image/png")}
-    res_media = client.post("/api/v1/media/upload?folder=users", files=files_media)
-    assert res_media.status_code == 201
-    assert res_media.json()["bucket"] == settings.GCS_DEFAULT_BUCKET
-
 
 def test_config_endpoints(api_client):
     client = api_client()

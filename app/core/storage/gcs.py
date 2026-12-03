@@ -5,12 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import timedelta
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
+from google.api_core.exceptions import BadRequest, Conflict, Forbidden
 from google.cloud import storage
 from google.oauth2 import service_account
 
 from app.config import settings
+from app.domain.exceptions import (
+    EntityConflictError,
+    PermissionDeniedError,
+    ValidationError,
+)
 
 _storage_client: storage.Client | None = None
 
@@ -127,6 +133,58 @@ class GCSStorageService:
         """Delete an object given its public URL."""
         bucket_name, dest_path = self.parse_url(url)
         return self.delete_file(destination_path=dest_path, bucket_name=bucket_name)
+
+    def create_bucket(
+        self,
+        bucket_name: str,
+        location: str = "US",
+        public_read: bool = False,
+        uniform_bucket_level_access: bool = True,
+    ) -> dict[str, Any]:
+        """Create a new GCS bucket with optional public read access."""
+        bucket = self.client.bucket(bucket_name)
+        bucket.iam_configuration.uniform_bucket_level_access_enabled = uniform_bucket_level_access
+        if public_read:
+            bucket.iam_configuration.public_access_prevention = "inherited"
+        try:
+            created = self.client.create_bucket(bucket, location=location)
+            if public_read:
+                policy = created.get_iam_policy(requested_policy_version=3)
+                policy.bindings.append(
+                    {"role": "roles/storage.objectViewer", "members": {"allUsers"}}
+                )
+                created.set_iam_policy(policy)
+        except Conflict as exc:
+            raise EntityConflictError(f"Bucket '{bucket_name}' already exists.") from exc
+        except Forbidden as exc:
+            raise PermissionDeniedError(
+                f"Service account lacks permission to create or configure bucket '{bucket_name}'."
+            ) from exc
+        except BadRequest as exc:
+            raise ValidationError(f"Invalid bucket configuration for '{bucket_name}'.") from exc
+
+        return {
+            "name": created.name,
+            "location": created.location or location,
+            "public_read": public_read,
+            "uniform_bucket_level_access": uniform_bucket_level_access,
+        }
+
+    async def create_bucket_async(
+        self,
+        bucket_name: str,
+        location: str = "US",
+        public_read: bool = False,
+        uniform_bucket_level_access: bool = True,
+    ) -> dict[str, Any]:
+        """Create a new GCS bucket asynchronously."""
+        return await asyncio.to_thread(
+            self.create_bucket,
+            bucket_name,
+            location,
+            public_read,
+            uniform_bucket_level_access,
+        )
 
     async def upload_bytes_async(
         self,

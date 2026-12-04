@@ -11,6 +11,7 @@ from app.core.services.provider import (
     ProviderCompanyService,
     ProviderDocumentService,
     ProviderProfileService,
+    ProviderServiceManagementService,
 )
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
@@ -19,6 +20,7 @@ from app.persistence.repositories.provider_document_request_repo import (
     ProviderDocumentRequestRepository,
 )
 from app.persistence.repositories.provider_repo import ProviderRepository
+from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
 
@@ -44,4 +46,13 @@ def get_provider_document_service(
         provider_repo=ProviderRepository(db),
         delivery_repo=DocumentDeliveryRepository(db),
         request_repo=ProviderDocumentRequestRepository(db),
+    )
+
+
+def get_provider_service_management(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderServiceManagementService:
+    return ProviderServiceManagementService(
+        service_repo=ServiceRepository(db),
+        provider_repo=ProviderRepository(db),
     )

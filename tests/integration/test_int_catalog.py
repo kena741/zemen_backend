@@ -207,9 +207,7 @@ async def test_list_services_response_shape(client, seed_service):
     assert "categoryId" in item
     assert "subCategoryId" in item
     assert "price" in item
-    assert "position" in item, (
-        "position field missing — did you run migration 0011_fix_schema_gaps?"
-    )
+    assert "location" in item
     assert item["serviceName"] == "Deep Cleaning"
 
 

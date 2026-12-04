@@ -210,6 +210,10 @@ class NotificationBulkResult(APIModel):
 # --- Services ---------------------------------------------------------------------------
 
 
+from app.api.v1.schemas.catalog import ServiceImageItem, ServiceLocation
+from app.domain.catalog import PricingType, ServiceLocationMode, ServiceType
+
+
 class AdminServiceWrite(APIModel):
     """Fields an admin may set on `service` (create or edit)."""
 
@@ -217,24 +221,22 @@ class AdminServiceWrite(APIModel):
     description: str | None = None
     address: str | None = None
     category_id: UUID | None = Field(default=None, alias="categoryId")
-    category_model: dict[str, Any] | None = Field(default=None, alias="categoryModel")
     sub_category_id: UUID | None = Field(default=None, alias="subCategoryId")
-    sub_category_model: dict[str, Any] | None = Field(default=None, alias="subCategoryModel")
-    type: str | None = None
-    service_location_mode: str | None = Field(default=None, alias="serviceLocationMode")
+    type: ServiceType | None = None
+    service_location_mode: ServiceLocationMode | None = Field(default=None, alias="serviceLocationMode")
     price: Decimal | None = Field(default=None, ge=0)
-    discount: str | None = None
+    discount: Decimal | None = Field(default=None, ge=0)
     pre_payment: bool | None = Field(default=None, alias="prePayment")
     pre_payment_percent: Decimal | None = Field(default=None, ge=0, le=100, alias="prePaymentPercent")
     status: bool | None = None
     active: bool | None = None
     slug: str | None = None
-    service_image: list[str] | None = Field(default=None, alias="serviceImage")
+    service_image: list[ServiceImageItem] | None = Field(default=None, alias="serviceImage")
     video: str | None = None
-    location: dict[str, Any] | None = None
+    location: ServiceLocation | None = None
     duration: str | None = None
     allows_custom_offer: bool | None = None
-    pricing_type: str | None = None
+    pricing_type: PricingType | None = None
     billing_interval: str | None = None
     billing_interval_count: int | None = Field(default=None, ge=1)
     approved: bool | None = None

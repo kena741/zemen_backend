@@ -45,6 +45,10 @@ class SubCategorySingleResponse(BaseModel):
     data: SubCategoryItemResponse
 
 
+from app.api.v1.schemas.catalog import ServiceImageItem
+from app.domain.catalog import PricingType, ServiceLocationMode, ServiceType
+
+
 class ServiceItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -57,16 +61,19 @@ class ServiceItemResponse(BaseModel):
     category_name: str | None = Field(default=None, serialization_alias="categoryName")
     sub_category_id: UUID = Field(serialization_alias="subCategoryId")
     sub_category_name: str | None = Field(default=None, serialization_alias="subCategoryName")
-    type: str = "fixed"
-    service_location_mode: str = Field(default="on_site", serialization_alias="serviceLocationMode")
+    type: ServiceType = ServiceType.FIXED
+    pricing_type: PricingType = PricingType.ONE_TIME
+    service_location_mode: ServiceLocationMode = Field(
+        default=ServiceLocationMode.ONSITE, serialization_alias="serviceLocationMode"
+    )
     price: float
-    discount: str | None = None
+    discount: float | None = None
     pre_payment: bool = Field(default=False, serialization_alias="prePayment")
     feature: bool = False
     status: bool = True
     active: bool | None = True
     slug: str | None = None
-    service_image: list[str] = Field(default_factory=list, serialization_alias="serviceImage")
+    service_image: list[ServiceImageItem] = Field(default_factory=list, serialization_alias="serviceImage")
     video: str | None = None
     duration: str | None = None
     is_archived: bool | None = Field(default=False, serialization_alias="isArchived")

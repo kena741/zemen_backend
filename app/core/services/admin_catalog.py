@@ -373,7 +373,7 @@ async def delete_notifications(db: AsyncSession, ctx: AdminContext, ids: list[UU
 
 _SERVICE_REQUIRED = frozenset(
     {
-        "service_name", "category_id", "category_model", "sub_category_id", "sub_category_model",
+        "service_name", "category_id", "sub_category_id",
         "type", "service_location_mode", "price", "pre_payment", "status", "service_image",
         "allows_custom_offer", "pricing_type", "approved", "feature", "feature_requested_status",
     }
@@ -394,8 +394,6 @@ async def create_service(db: AsyncSession, ctx: AdminContext, data: dict[str, An
     row = Service(
         id=uuid4(),
         created_at=datetime.now(UTC),
-        category_model=data.pop("category_model", {}),
-        sub_category_model=data.pop("sub_category_model", {}),
         type=data.pop("type", "fixed"),
         service_location_mode=data.pop("service_location_mode", "onsite"),
         pre_payment=data.pop("pre_payment", False),

@@ -20,6 +20,12 @@ from app.api.v1.schemas.provider.profile import (
     ProviderOut,
     ProviderPatch,
 )
+from app.api.v1.schemas.provider.services import (
+    ServiceCreate,
+    ServiceDeleteResult,
+    ServiceOut,
+    ServicePatch,
+)
 
 __all__ = [
     "CompanyOut",
@@ -33,5 +39,9 @@ __all__ = [
     "ProviderDocumentsBody",
     "ProviderOut",
     "ProviderPatch",
+    "ServiceCreate",
+    "ServiceDeleteResult",
+    "ServiceOut",
+    "ServicePatch",
     "SignedDeliveryUploadBody",
 ]

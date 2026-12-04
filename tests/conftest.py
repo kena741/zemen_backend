@@ -469,34 +469,60 @@ async def seed_service(db_session: AsyncSession):
         status: bool = True,
         allows_custom_offer: bool = False,
     ) -> Service:
-        pid = provider_id or uuid4()
-        cid = category_id or uuid4()
-        scid = sub_category_id or uuid4()
+        from app.persistence.sqlalchemy.models.catalog import Category, SubCategory
+        from app.persistence.sqlalchemy.models.identity import Provider
+
+        if provider_id is None:
+            pid = uuid4()
+            db_session.add(
+                Provider(
+                    id=pid,
+                    user_id=uuid4(),
+                    email=f"svc-prov-{pid.hex[:8]}@test.local",
+                    first_name="Svc",
+                    last_name="Provider",
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            await db_session.flush()
+        else:
+            pid = provider_id
+
+        if category_id is None:
+            cid = uuid4()
+            db_session.add(Category(id=cid, category_name="Cleaning", active=True))
+            await db_session.flush()
+        else:
+            cid = category_id
+
+        if sub_category_id is None:
+            scid = uuid4()
+            db_session.add(SubCategory(id=scid, sub_category_name="Deep Cleaning", category_id=cid))
+            await db_session.flush()
+        else:
+            scid = sub_category_id
+
         svc = Service(
             id=uuid4(),
             provider_id=pid,
             service_name=service_name,
             description="Professional house cleaning",
             category_id=cid,
-            category_model={"id": str(cid), "categoryName": "Cleaning"},
             sub_category_id=scid,
-            sub_category_model={"id": str(scid), "subCategoryName": "Deep Cleaning"},
             type="fixed",
-            service_location_mode="on_site",
+            service_location_mode="onsite",
             price=price,
             pre_payment=False,
             feature=False,
             status=status,
             active=True,
-            service_image=["https://example.com/img.jpg"],
+            service_image=[{"url": "https://example.com/img.jpg", "sort_order": 0, "is_primary": True}],
             created_at=datetime.now(timezone.utc),
             approved=approved,
             allows_custom_offer=allows_custom_offer,
-            pricing_type="fixed",
+            pricing_type="ONE_TIME",
             is_archived=is_archived,
-            liked_user=[],
-            liked_users=[],
-            position=None,
         )
         db_session.add(svc)
         await db_session.flush()

@@ -544,15 +544,31 @@ async def seed_booking(db_session: AsyncSession):
         payment_status: str = "pending_payment",
         otp: str | None = None,
     ) -> BookedService:
+        from app.persistence.sqlalchemy.models.identity import Provider
+
+        if provider_id is None:
+            pid = uuid4()
+            db_session.add(
+                Provider(
+                    id=pid,
+                    user_id=uuid4(),
+                    email=f"bk-prov-{pid.hex[:8]}@test.local",
+                    first_name="Booking",
+                    last_name="Provider",
+                    created_at=datetime.now(timezone.utc),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            await db_session.flush()
+        else:
+            pid = provider_id
+
         bk = BookedService(
             id=uuid4(),
-            provider_id=provider_id or uuid4(),
+            provider_id=pid,
             customer_id=customer_id,
             service_id=service_id,
             service_name="House Cleaning",
-            first_name="Test",
-            last_name="Customer",
-            phone_number=f"+2519{secrets.randbelow(90000000) + 10000000}",
             price=Decimal("500.00"),
             total_amount=Decimal("550.00"),
             sub_total=Decimal("500.00"),

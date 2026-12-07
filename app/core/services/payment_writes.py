@@ -35,7 +35,7 @@ COMPLETABLE = frozenset({"accepted", "on_the_way", "in_progress", "hold", "pendi
 
 
 def _owns_customer(booking: BookedService, ctx: AuthContext) -> bool:
-    return booking.customer_id == ctx.customer_id or booking.customer_user_id == ctx.user_id
+    return ctx.customer_id is not None and booking.customer_id == ctx.customer_id
 
 
 def _owns_provider(booking: BookedService, ctx: AuthContext) -> bool:
@@ -188,11 +188,12 @@ async def complete_booking_payout(db: AsyncSession, *, ctx: AuthContext, booking
         booking.status = "completed"
         await db.flush()
         return {"booking_id": str(booking.id), "status": "completed", "created": False, "amount": "0"}
+    prov = await ProviderRepository(db).get_by_id(booking.provider_id)
     row, created = await ledger.apply_ledger(
         db,
         kind="provider",
         owner_id=booking.provider_id,
-        user_id=booking.provider_user_id,
+        user_id=prov.user_id if prov else None,
         amount=payout,
         is_credit=True,
         note=note,
@@ -233,11 +234,12 @@ async def refund_booking(db: AsyncSession, *, ctx: AuthContext, booking_id: UUID
     if amount <= 0:
         return {"booking_id": str(booking.id), "created": False, "amount": "0", "reason": "zero"}
     note = refund_note(booking.id)
+    cust = await CustomerRepository(db).get_by_id(customer_id)
     row, created = await ledger.apply_ledger(
         db,
         kind="customer",
         owner_id=customer_id,
-        user_id=booking.customer_user_id,
+        user_id=cust.user_id if cust else None,
         amount=amount,
         is_credit=True,
         note=note,
@@ -410,7 +412,7 @@ async def pay_booking_with_wallet(
             db,
             kind="customer",
             owner_id=customer_id,
-            user_id=booking.customer_user_id or ctx.user_id,
+            user_id=ctx.user_id,
             amount=amount,
             is_credit=False,
             note=SERVICE_FEE_NOTE,
@@ -504,7 +506,7 @@ async def finalize_booking_telebirr_payment(
                 db,
                 kind="customer",
                 owner_id=customer_id,
-                user_id=booking.customer_user_id or ctx.user_id,
+                user_id=ctx.user_id,
                 amount=paid_amount,
                 is_credit=False,
                 note=note,

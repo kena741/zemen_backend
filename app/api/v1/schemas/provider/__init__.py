@@ -1,5 +1,14 @@
 """Provider API schemas package."""
 
+from app.api.v1.schemas.provider.bookings import (
+    AssignHandymanBody,
+    BookingOut,
+    MonthlyEarningsOut,
+    RejectBookingBody,
+    ServiceProofBody,
+    SetBookingStatusBody,
+    VerifyBookingOtpBody,
+)
 from app.api.v1.schemas.provider.company import (
     CompanyOut,
     CompanyWrite,
@@ -28,8 +37,11 @@ from app.api.v1.schemas.provider.services import (
 )
 
 __all__ = [
+    "AssignHandymanBody",
+    "BookingOut",
     "CompanyOut",
     "CompanyWrite",
+    "MonthlyEarningsOut",
     "PaymentMethodOut",
     "PaymentMethodWrite",
     "ProviderDeliveryOut",
@@ -39,9 +51,13 @@ __all__ = [
     "ProviderDocumentsBody",
     "ProviderOut",
     "ProviderPatch",
+    "RejectBookingBody",
     "ServiceCreate",
     "ServiceDeleteResult",
     "ServiceOut",
     "ServicePatch",
+    "ServiceProofBody",
+    "SetBookingStatusBody",
     "SignedDeliveryUploadBody",
+    "VerifyBookingOtpBody",
 ]

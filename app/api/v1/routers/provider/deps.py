@@ -8,6 +8,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.services.provider import (
+    ProviderBookingsService,
     ProviderCompanyService,
     ProviderDocumentService,
     ProviderProfileService,
@@ -15,6 +16,8 @@ from app.core.services.provider import (
 )
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
+from app.persistence.repositories.handyman_repo import HandymanRepository
+from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
 from app.persistence.repositories.provider_document_request_repo import (
     ProviderDocumentRequestRepository,
@@ -55,4 +58,13 @@ def get_provider_service_management(
     return ProviderServiceManagementService(
         service_repo=ServiceRepository(db),
         provider_repo=ProviderRepository(db),
+    )
+
+
+def get_provider_bookings_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderBookingsService:
+    return ProviderBookingsService(
+        booking_repo=MobileBookingRepository(db),
+        handyman_repo=HandymanRepository(db),
     )

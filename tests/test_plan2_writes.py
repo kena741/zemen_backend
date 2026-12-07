@@ -90,20 +90,21 @@ def test_like_and_unlike_are_auth_only():
 
 def test_like_toggles_only_the_caller():
     caller = uuid4()
-    other = str(uuid4())
-    service = SimpleNamespace(id=uuid4(), liked_user=[other])
+    service = SimpleNamespace(id=uuid4())
+    stmts: list[str] = []
 
     class _LikeDb(_Db):
         async def execute(self, stmt, _params=None):
+            stmts.append(str(stmt))
             return _Rows(scalar=service)
 
     db = _LikeDb([])
     out = asyncio.run(set_like(db, service.id, caller, liked=True))
-    assert str(caller) in out.liked_user
-    assert other in out.liked_user
+    assert out is service
+    assert any("INSERT INTO service_likes" in s for s in stmts)
     out = asyncio.run(set_like(db, service.id, caller, liked=False))
-    assert str(caller) not in out.liked_user
-    assert other in out.liked_user
+    assert out is service
+    assert any("DELETE FROM service_likes" in s for s in stmts)
 
 
 def test_document_submit_sets_pending_verification():

@@ -13,6 +13,7 @@ from app.api.v1.routers.bookings import (
     get_mobile_booking_service,
     get_recurring_booking_service,
 )
+from app.api.v1.routers.provider.deps import get_provider_bookings_service
 from app.core.security.deps import AuthContext
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 
@@ -179,10 +180,10 @@ def test_set_booking_status_rejects_invalid_status(api_client, mock_lifecycle_se
         provider_id=prov_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_booking_lifecycle_service] = lambda: mock_lifecycle_service
+    client.app.dependency_overrides[get_provider_bookings_service] = lambda: mock_lifecycle_service
 
     res = client.post(
-        f"/api/v1/bookings/{booking_id}/status",
+        f"/api/v1/providers/me/bookings/{booking_id}/status",
         json={"status": "invalid_status_value"},
     )
     assert res.status_code == 422
@@ -194,7 +195,7 @@ def test_provider_list_bookings_and_earnings(api_client, mock_booking_service):
     user_id = uuid4()
     prov_id = uuid4()
 
-    mock_booking_service.list_provider_bookings.return_value = [
+    mock_booking_service.list_bookings.return_value = [
         BookingDomain(
             id=uuid4(),
             provider_id=prov_id,
@@ -202,7 +203,7 @@ def test_provider_list_bookings_and_earnings(api_client, mock_booking_service):
             status="accepted",
         )
     ]
-    mock_booking_service.get_provider_monthly_earnings.return_value = [
+    mock_booking_service.get_monthly_earnings.return_value = [
         MonthlyEarningsDomain(
             year=2026,
             month=11,
@@ -219,15 +220,15 @@ def test_provider_list_bookings_and_earnings(api_client, mock_booking_service):
         provider_id=prov_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_mobile_booking_service] = lambda: mock_booking_service
+    client.app.dependency_overrides[get_provider_bookings_service] = lambda: mock_booking_service
 
     # Provider bookings list
-    res = client.get("/api/v1/bookings/provider?isUpcoming=true")
+    res = client.get("/api/v1/providers/me/bookings?isUpcoming=true")
     assert res.status_code == 200
     assert len(res.json()["items"]) == 1
 
     # Monthly earnings
-    res_earn = client.get("/api/v1/bookings/provider/earnings/monthly")
+    res_earn = client.get("/api/v1/providers/me/bookings/earnings/monthly")
     assert res_earn.status_code == 200
     assert len(res_earn.json()) == 1
     assert res_earn.json()[0]["totalEarnings"] == 8500.0
@@ -238,7 +239,7 @@ def test_provider_accept_and_decline_booking(api_client, mock_lifecycle_service)
     prov_id = uuid4()
     booking_id = uuid4()
 
-    mock_lifecycle_service.transition_status.return_value = BookingDomain(
+    mock_lifecycle_service.accept_booking.return_value = BookingDomain(
         id=booking_id,
         provider_id=prov_id,
         status="accepted",
@@ -251,24 +252,24 @@ def test_provider_accept_and_decline_booking(api_client, mock_lifecycle_service)
         provider_id=prov_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_booking_lifecycle_service] = (
+    client.app.dependency_overrides[get_provider_bookings_service] = (
         lambda: mock_lifecycle_service
     )
 
     # Accept
-    res_acc = client.post(f"/api/v1/bookings/{booking_id}/accept")
+    res_acc = client.post(f"/api/v1/providers/me/bookings/{booking_id}/accept")
     assert res_acc.status_code == 200
     assert res_acc.json()["status"] == "accepted"
 
     # Decline
-    mock_lifecycle_service.transition_status.return_value = BookingDomain(
+    mock_lifecycle_service.decline_booking.return_value = BookingDomain(
         id=booking_id,
         provider_id=prov_id,
         status="declined",
         reason="Unavailable at requested time",
     )
     res_dec = client.post(
-        f"/api/v1/bookings/{booking_id}/decline",
+        f"/api/v1/providers/me/bookings/{booking_id}/decline",
         json={"reason": "Unavailable at requested time"},
     )
     assert res_dec.status_code == 200
@@ -325,13 +326,13 @@ def test_verify_otp_and_service_proof(api_client, mock_lifecycle_service):
         provider_id=prov_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_booking_lifecycle_service] = (
+    client.app.dependency_overrides[get_provider_bookings_service] = (
         lambda: mock_lifecycle_service
     )
 
     # Verify OTP
     res_otp = client.post(
-        f"/api/v1/bookings/{booking_id}/verify-otp",
+        f"/api/v1/providers/me/bookings/{booking_id}/verify-otp",
         json={"otp": "123456"},
     )
     assert res_otp.status_code == 200
@@ -339,7 +340,7 @@ def test_verify_otp_and_service_proof(api_client, mock_lifecycle_service):
 
     # Service proof
     res_proof = client.post(
-        f"/api/v1/bookings/{booking_id}/service-proof",
+        f"/api/v1/providers/me/bookings/{booking_id}/service-proof",
         json={"serviceProof": {"start_proof": "http://img1.jpg"}},
     )
     assert res_proof.status_code == 200
@@ -365,7 +366,7 @@ def test_refund_on_decline_and_recurring_scan(
         provider_id=prov_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_booking_lifecycle_service] = (
+    client.app.dependency_overrides[get_provider_bookings_service] = (
         lambda: mock_lifecycle_service
     )
     client.app.dependency_overrides[get_recurring_booking_service] = (
@@ -373,7 +374,7 @@ def test_refund_on_decline_and_recurring_scan(
     )
 
     # Refund on decline
-    res_ref = client.post(f"/api/v1/bookings/{booking_id}/refund-on-decline")
+    res_ref = client.post(f"/api/v1/providers/me/bookings/{booking_id}/refund-on-decline")
     assert res_ref.status_code == 200
     assert res_ref.json()["refunded_amount"] == 500.0
 

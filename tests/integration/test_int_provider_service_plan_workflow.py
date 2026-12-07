@@ -100,11 +100,9 @@ async def test_provider_plan_and_service_quota_lifecycle(
         "serviceName": "Pipe Leak Repair",
         "description": "Emergency pipe leak fixing",
         "categoryId": str(cat.id),
-        "categoryModel": {"id": str(cat.id), "categoryName": cat.category_name},
         "subCategoryId": str(subcat.id),
-        "subCategoryModel": {"id": str(subcat.id), "subCategoryName": subcat.sub_category_name},
         "type": "fixed",
-        "serviceLocationMode": "provider_location",
+        "serviceLocationMode": "onsite",
         "price": 300.0,
         "serviceImage": ["https://example.com/pipe.jpg"],
     }

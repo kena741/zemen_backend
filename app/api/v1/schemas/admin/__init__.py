@@ -17,6 +17,10 @@ class AdminMeOut(APIModel):
     permissions: list[str]
 
 
+from app.api.v1.schemas.catalog import ServiceImageItem, ServiceLocation
+from app.domain.catalog import PricingType, ServiceLocationMode, ServiceType
+
+
 class AdminServiceOut(APIModel):
     id: UUID
     provider_id: UUID
@@ -24,20 +28,18 @@ class AdminServiceOut(APIModel):
     description: str | None = None
     address: str | None = None
     category_id: UUID = Field(serialization_alias="categoryId")
-    category_model: dict[str, Any] = Field(serialization_alias="categoryModel")
     sub_category_id: UUID = Field(serialization_alias="subCategoryId")
-    sub_category_model: dict[str, Any] = Field(serialization_alias="subCategoryModel")
-    type: str
-    service_location_mode: str = Field(serialization_alias="serviceLocationMode")
+    type: ServiceType
+    service_location_mode: ServiceLocationMode = Field(serialization_alias="serviceLocationMode")
     price: Decimal
-    discount: str | None = None
+    discount: Decimal | None = None
     pre_payment: bool = Field(serialization_alias="prePayment")
     pre_payment_percent: Decimal | None = Field(default=None, serialization_alias="prePaymentPercent")
-    service_image: list[str] = Field(serialization_alias="serviceImage")
+    service_image: list[ServiceImageItem] = Field(serialization_alias="serviceImage")
     video: str | None = None
-    location: dict[str, Any] | None = None
+    location: ServiceLocation | None = None
     duration: str | None = None
-    pricing_type: str
+    pricing_type: PricingType
     billing_interval: str | None = None
     billing_interval_count: int | None = None
     allows_custom_offer: bool

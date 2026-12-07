@@ -32,7 +32,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         provider_email: str | None = None,
         service_title: str | None = None,
     ) -> BookingDetailDomain:
-        cust_name = customer_name or f"{entity.first_name} {entity.last_name}".strip() or "Customer"
+        cust_name = customer_name or "Customer"
         return BookingDetailDomain(
             id=entity.id,
             provider_id=entity.provider_id,
@@ -40,8 +40,8 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             service_id=entity.service_id,
             service_name=service_title or entity.service_name,
             customer_name=cust_name,
-            customer_phone=customer_phone or entity.phone_number,
-            customer_email=customer_email or entity.email,
+            customer_phone=customer_phone or "",
+            customer_email=customer_email,
             provider_name=provider_name or "Provider",
             provider_phone=provider_phone,
             provider_email=provider_email,
@@ -110,7 +110,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             srv_name,
         ) in res.all():
             prov_name = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
-            cust_name = f"{c_first or ''} {c_last or ''}".strip() or f"{b.first_name} {b.last_name}".strip() or "Customer"
+            cust_name = f"{c_first or ''} {c_last or ''}".strip() or "Customer"
             items.append(
                 self.to_domain(
                     b,
@@ -240,8 +240,6 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             "payment_completed": True,
             "payment_type": "telebirr",
         }
-        if payment_id is not None:
-            values["payment_id"] = payment_id
         if complete:
             values["status"] = "completed"
         stmt = (

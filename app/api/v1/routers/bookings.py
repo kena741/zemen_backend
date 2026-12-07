@@ -14,18 +14,12 @@ from app.api.v1.schemas.base import MobileApiSchema
 from app.api.v1.schemas.booking import (
     BookingCreate,
     BookingOut,
-    MonthlyEarningsOut,
-    ServiceProofBody,
-    VerifyBookingOtpBody,
 )
 from app.api.v1.schemas.booking_actions import (
-    AssignHandymanBody,
     CancelBookingBody,
-    RejectBookingBody,
-    SetBookingStatusBody,
 )
 from app.api.v1.schemas.common import Page, PageMeta
-from app.core.security.deps import RequireAuth, RequireCustomer, RequireProvider
+from app.core.security.deps import RequireAuth, RequireCustomer
 from app.core.services import payment_writes
 from app.core.services.booking_lifecycle_service import BookingLifecycleService
 from app.core.services.mobile_booking_service import MobileBookingService
@@ -123,52 +117,6 @@ async def create_or_update_booking(
 
 
 @router.get(
-    "/provider",
-    response_model=Page[BookingOut],
-    summary="List bookings for the authenticated provider (with upcoming/completed filters)",
-)
-async def list_provider_bookings(
-    ctx: RequireProvider,
-    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
-    status: str | None = Query(None),
-    is_upcoming: bool = Query(False, alias="isUpcoming"),
-    is_completed: bool = Query(False, alias="isCompleted"),
-    include_archived: bool = Query(False, alias="includeArchived"),
-    limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-) -> Page[BookingOut]:
-    assert ctx.provider_id is not None
-    rows = await service.list_provider_bookings(
-        provider_id=ctx.provider_id,
-        status=status,
-        is_upcoming=is_upcoming,
-        is_completed=is_completed,
-        include_archived=include_archived,
-        limit=limit,
-        offset=offset,
-    )
-    return Page(
-        items=[BookingOut.model_validate(r) for r in rows],
-        meta=PageMeta(limit=limit, offset=offset),
-    )
-
-
-@router.get(
-    "/provider/earnings/monthly",
-    response_model=list[MonthlyEarningsOut],
-    summary="Get monthly earnings aggregate for the authenticated provider",
-)
-async def get_provider_monthly_earnings(
-    ctx: RequireProvider,
-    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
-    year: int | None = Query(None),
-) -> list[MonthlyEarningsOut]:
-    assert ctx.provider_id is not None
-    earnings = await service.get_provider_monthly_earnings(provider_id=ctx.provider_id, year=year)
-    return [MonthlyEarningsOut.model_validate(e) for e in earnings]
-
-
-@router.get(
     "/{booking_id}",
     response_model=BookingOut,
     summary="Get single booking detail if owned by customer or provider",
@@ -203,97 +151,7 @@ async def delete_unpaid_pending_booking(
     await service.delete_unpaid_pending(booking_id=booking_id, customer_id=ctx.customer_id)
 
 
-# ======================== Lifecycle Transitions ========================
-
-
-@router.post(
-    "/{booking_id}/accept",
-    response_model=BookingOut,
-    summary="Provider accepts a pending booking",
-)
-async def accept_booking(
-    booking_id: UUID,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    updated = await lifecycle.transition_status(
-        booking_id=booking_id,
-        actor_role="provider",
-        actor_id=ctx.provider_id,
-        new_status="accepted",
-    )
-    return BookingOut.model_validate(updated)
-
-
-@router.post(
-    "/{booking_id}/reject",
-    response_model=BookingOut,
-    summary="Provider declines/rejects a booking",
-)
-@router.post(
-    "/{booking_id}/decline",
-    response_model=BookingOut,
-    summary="Provider declines a booking",
-)
-async def decline_booking(
-    booking_id: UUID,
-    body: RejectBookingBody,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    updated = await lifecycle.transition_status(
-        booking_id=booking_id,
-        actor_role="provider",
-        actor_id=ctx.provider_id,
-        new_status="declined",
-        reason=body.reason,
-    )
-    return BookingOut.model_validate(updated)
-
-
-@router.post(
-    "/{booking_id}/assign-handyman",
-    response_model=BookingOut,
-    summary="Assign provider handyman to booking",
-)
-async def assign_handyman(
-    booking_id: UUID,
-    body: AssignHandymanBody,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    updated = await lifecycle.assign_handyman(
-        booking_id=booking_id,
-        provider_id=ctx.provider_id,
-        handyman_id=body.handyman_id,
-    )
-    return BookingOut.model_validate(updated)
-
-
-@router.post(
-    "/{booking_id}/status",
-    response_model=BookingOut,
-    summary="Provider updates booking lifecycle status (on_going, hold, completed)",
-)
-async def update_booking_status(
-    booking_id: UUID,
-    body: SetBookingStatusBody,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    updated = await lifecycle.transition_status(
-        booking_id=booking_id,
-        actor_role="provider",
-        actor_id=ctx.provider_id,
-        new_status=body.status,
-        reason=body.reason,
-        otp=body.otp,
-    )
-    return BookingOut.model_validate(updated)
+# ======================== Customer Lifecycle Transitions ========================
 
 
 @router.post(
@@ -316,55 +174,6 @@ async def cancel_booking(
         reason=body.reason,
     )
     return BookingOut.model_validate(updated)
-
-
-@router.post(
-    "/{booking_id}/verify-otp",
-    summary="Verify booking OTP for completion",
-)
-async def verify_booking_otp(
-    booking_id: UUID,
-    body: VerifyBookingOtpBody,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> dict[str, Any]:
-    valid = await lifecycle.verify_otp(booking_id=booking_id, otp=body.otp)
-    return {"valid": valid}
-
-
-@router.post(
-    "/{booking_id}/service-proof",
-    response_model=BookingOut,
-    summary="Provider updates before/after service proof photos",
-)
-async def update_service_proof(
-    booking_id: UUID,
-    body: ServiceProofBody,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    updated = await lifecycle.update_service_proof(
-        booking_id=booking_id,
-        provider_id=ctx.provider_id,
-        proof_data=body.service_proof,
-    )
-    return BookingOut.model_validate(updated)
-
-
-@router.post(
-    "/{booking_id}/refund-on-decline",
-    summary="Process customer wallet refund when provider declines paid booking",
-)
-async def refund_on_decline(
-    booking_id: UUID,
-    ctx: RequireProvider,
-    lifecycle: Annotated[BookingLifecycleService, Depends(get_booking_lifecycle_service)],
-) -> dict[str, Any]:
-    assert ctx.provider_id is not None
-    return await lifecycle.refund_on_decline(
-        booking_id=booking_id,
-        provider_id=ctx.provider_id,
-    )
 
 
 @router.post(

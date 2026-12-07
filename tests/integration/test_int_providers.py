@@ -440,11 +440,9 @@ async def test_provider_services_crud(provider_client, seed_category, seed_subca
         "serviceName": "Chair Fixing",
         "description": "Fix broken wooden chairs",
         "categoryId": str(cat.id),
-        "categoryModel": {"id": str(cat.id), "categoryName": cat.category_name},
         "subCategoryId": str(subcat.id),
-        "subCategoryModel": {"id": str(subcat.id), "subCategoryName": subcat.sub_category_name},
         "type": "fixed",
-        "serviceLocationMode": "provider_location",
+        "serviceLocationMode": "onsite",
         "price": 250.0,
         "serviceImage": ["https://example.com/chair.jpg"],
     }

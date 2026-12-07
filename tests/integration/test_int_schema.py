@@ -57,19 +57,19 @@ async def test_documents_has_description_column(db_session):
 
 
 @pytest.mark.asyncio
-async def test_service_has_position_column(db_session):
-    """service.position (JSONB) must exist — was missing in migration 0003."""
+async def test_service_has_location_column(db_session):
+    """service.location (JSONB) must exist after normalization."""
     result = await db_session.execute(
-        text("SELECT position FROM service LIMIT 0")
+        text("SELECT location FROM service LIMIT 0")
     )
     assert result is not None
 
 
 @pytest.mark.asyncio
-async def test_service_has_liked_users_column(db_session):
-    """service.liked_users (UUID[]) must exist — was missing in migration 0003."""
+async def test_service_likes_table_exists(db_session):
+    """service_likes junction table must exist after migration 0017."""
     result = await db_session.execute(
-        text("SELECT liked_users FROM service LIMIT 0")
+        text("SELECT service_id, user_id FROM service_likes LIMIT 0")
     )
     assert result is not None
 

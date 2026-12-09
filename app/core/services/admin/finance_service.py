@@ -34,6 +34,7 @@ from app.persistence.repositories.wallet_transaction_repo import WalletTransacti
 from app.persistence.repositories.withdrawal_repo import WithdrawalRepository
 from app.persistence.sqlalchemy.models.booking import BookedService
 from app.persistence.sqlalchemy.models.finance import WalletTransaction, WithdrawalHistory
+from app.persistence.sqlalchemy.models.social import Notification
 
 
 class FinanceAdminService:
@@ -54,6 +55,28 @@ class FinanceAdminService:
         self.tax_repo = tax_repo
         self.audit_service = audit_service
         self.fcm_service = fcm_service or get_fcm_service()
+
+    async def _create_payout_inbox(
+        self,
+        *,
+        provider_id: UUID,
+        title: str,
+        description: str,
+        notif_type: str,
+    ) -> None:
+        self.withdrawal_repo.session.add(
+            Notification(
+                id=uuid4(),
+                title=title,
+                description=description,
+                type=notif_type,
+                is_read=False,
+                recipient_role="provider",
+                created_at=datetime.now(timezone.utc),
+                provider_id=provider_id,
+                action_url="/wallet",
+            )
+        )
 
     async def list_withdrawals(
         self,
@@ -100,16 +123,22 @@ class FinanceAdminService:
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Withdrawal not found")
 
-        # Notify provider via FCM if token present
+        # Notify provider via FCM + in-app row
         if w.provider_id:
             prov = await self.provider_repo.get_by_id(w.provider_id)
+            title = "Payout Request Approved" if action == "approve" else "Payout Request Rejected"
+            body = (
+                f"Your payout request for {w.amount} ETB has been approved."
+                if action == "approve"
+                else f"Your payout request for {w.amount} ETB was rejected. Reason: {rejection_reason or 'None provided'}"
+            )
+            await self._create_payout_inbox(
+                provider_id=w.provider_id,
+                title=title,
+                description=body,
+                notif_type=f"payout_{action}",
+            )
             if prov and prov.fcm_token:
-                title = "Payout Request Approved" if action == "approve" else "Payout Request Rejected"
-                body = (
-                    f"Your payout request for {w.amount} ETB has been approved."
-                    if action == "approve"
-                    else f"Your payout request for {w.amount} ETB was rejected. Reason: {rejection_reason or 'None provided'}"
-                )
                 await self.fcm_service.send_to_token(
                     token=prov.fcm_token,
                     title=title,
@@ -165,6 +194,12 @@ class FinanceAdminService:
                 )
                 self.withdrawal_repo.session.add(tx)
 
+                await self._create_payout_inbox(
+                    provider_id=w.provider_id,
+                    title="Payout Transferred",
+                    description=f"Your payout of {w.amount} ETB has been transferred to your bank account.",
+                    notif_type="payout_completed",
+                )
                 if prov.fcm_token:
                     await self.fcm_service.send_to_token(
                         token=prov.fcm_token,

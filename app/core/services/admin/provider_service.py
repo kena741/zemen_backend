@@ -188,10 +188,29 @@ class ProviderAdminService:
             "countryCode": "country_code",
             "country_code": "country_code",
             "admin_note": "admin_note",
+            "referred_by": "referred_by",
         }
 
         for in_key, out_col in key_map.items():
-            if in_key in payload and payload[in_key] is not None:
+            if in_key not in payload:
+                continue
+            if in_key == "referred_by":
+                referred = payload[in_key]
+                if referred is not None:
+                    if referred == provider_id:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Provider cannot refer themselves",
+                        )
+                    referrer = await self.provider_repo.get_by_id(referred)
+                    if not referrer:
+                        raise HTTPException(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            detail="Referrer provider not found",
+                        )
+                update_values[out_col] = referred
+                continue
+            if payload[in_key] is not None:
                 update_values[out_col] = payload[in_key]
 
         # Sync profileBio or companyName to Company table if present

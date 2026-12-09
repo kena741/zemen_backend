@@ -46,6 +46,7 @@ class ProviderDomain:
     company_rejection_reason: str | None = None
     service_tier_tx_ref: str | None = None
     admin_note: str | None = None
+    referred_by: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     archived_at: datetime | None = None
@@ -135,6 +136,11 @@ class ProviderBookingHistoryItemDomain:
     is_past_hire: bool = False
     note: str | None = None
     follow_up: str | None = None
+    admin_commission: float | None = None
+    clearance_meta: dict[str, Any] | None = None
+    current_period_start: datetime | None = None
+    current_period_end: datetime | None = None
+    provider_id: UUID | None = None
 
 
 @dataclass

@@ -65,6 +65,8 @@ class BookedService(Base):
         DateTime(timezone=True), nullable=True
     )
     admin_commission: Mapped[Decimal | None] = mapped_column("adminCommission", Numeric, nullable=True)
+    clearance_meta: Mapped[dict | None] = mapped_column("clearanceMeta", JSONB, nullable=True)
+    cycle_reminder_log: Mapped[dict | None] = mapped_column("cycleReminderLog", JSONB, nullable=True)
     otp: Mapped[str | None] = mapped_column(Text, nullable=True)
     start_time: Mapped[datetime | None] = mapped_column("startTime", DateTime(timezone=True), nullable=True)
     end_time: Mapped[datetime | None] = mapped_column("endTime", DateTime(timezone=True), nullable=True)
@@ -79,6 +81,18 @@ class BookedService(Base):
     next_cycle_notified_at: Mapped[datetime | None] = mapped_column(
         "nextCycleNotifiedAt", DateTime(timezone=True), nullable=True
     )
+
+
+class BookingDocument(Base):
+    __tablename__ = "booking_document"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    booking_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_url: Mapped[str] = mapped_column(Text, nullable=False)
+    file_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_by: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ServiceOffer(Base):

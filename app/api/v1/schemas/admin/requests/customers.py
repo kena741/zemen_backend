@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -52,4 +52,17 @@ class BulkLeadsRequest(BaseModel):
 
 class RegisterCustomerRequest(BaseModel):
     password: str | None = None
+
+
+class UpdateCustomerBookingRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    booking_id: UUID
+    admin_note: str | None = None
+    admin_commission: float | None = Field(default=None, alias="adminCommission")
+    clearance_meta: dict[str, Any] | None = Field(default=None, alias="clearanceMeta")
+    provider_id: UUID | None = None
+    customer_id: UUID | None = None
+    handyman_id: UUID | None = None
+    provider_myself: bool | None = Field(default=None, alias="providerMySelf")
 

@@ -41,6 +41,13 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
             is_past_hire=is_past,
             note=entity.description,
             follow_up=entity.admin_note,
+            admin_commission=float(entity.admin_commission)
+            if entity.admin_commission is not None
+            else None,
+            clearance_meta=entity.clearance_meta if isinstance(entity.clearance_meta, dict) else None,
+            current_period_start=entity.current_period_start,
+            current_period_end=entity.current_period_end,
+            provider_id=entity.provider_id,
         )
 
     async def list_for_provider(

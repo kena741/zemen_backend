@@ -14,6 +14,7 @@ from app.api.v1.schemas.admin.requests.customers import (
     CreateCustomerRequest,
     RegisterCustomerRequest,
     SendCustomerPushRequest,
+    UpdateCustomerBookingRequest,
     UpdateCustomerNoteRequest,
 )
 from app.api.v1.schemas.admin.responses.customers import (
@@ -50,6 +51,7 @@ router = APIRouter(prefix="/admin", tags=["admin-customers"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 CanReadCustomers = Annotated[AdminContext, Depends(require_admin_permission("customers:read"))]
 CanWriteCustomers = Annotated[AdminContext, Depends(require_admin_permission("customers:write"))]
+CanWriteBookings = Annotated[AdminContext, Depends(require_admin_permission("bookings:write"))]
 CanReadFinance = Annotated[AdminContext, Depends(require_admin_permission("finance:read"))]
 CanWritePush = Annotated[AdminContext, Depends(require_admin_permission("notifications:write"))]
 
@@ -298,6 +300,49 @@ async def list_customer_bookings(
     service, _ = _get_customer_services(db)
     items = await service.list_customer_bookings(customer_id)
     return [ProviderBookingHistoryItemResponse.model_validate(i) for i in items]
+
+
+@router.patch(
+    "/customers/{customer_id}/bookings",
+    operation_id="admin_customers_update_booking",
+    summary="Update customer booking clearance, commission, note, or peer",
+)
+async def update_customer_booking(
+    customer_id: UUID,
+    body: UpdateCustomerBookingRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    from app.core.services.admin.audit_service import AdminAuditService
+    from app.core.services.admin.booking_ops_service import BookingOpsAdminService
+    from app.persistence.repositories.activity_log_repo import ActivityLogRepository
+    from app.persistence.repositories.app_settings_repo import AppSettingsRepository
+    from app.persistence.repositories.customer_repo import CustomerRepository
+    from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
+    from app.persistence.repositories.provider_repo import ProviderRepository
+
+    dumped = body.model_dump(exclude_unset=True, by_alias=False)
+    ops = BookingOpsAdminService(
+        db=db,
+        audit_service=AdminAuditService(ActivityLogRepository(db)),
+        provider_repo=ProviderRepository(db),
+        customer_repo=CustomerRepository(db),
+        company_repo=ProviderCompanyRepository(db),
+        settings_repo=AppSettingsRepository(db),
+    )
+    data = await ops.patch_booking(
+        body.booking_id,
+        customer_scope=customer_id,
+        clearance_meta=dumped["clearance_meta"] if "clearance_meta" in dumped else ...,
+        admin_commission=dumped.get("admin_commission"),
+        admin_note=dumped.get("admin_note"),
+        provider_id=dumped.get("provider_id"),
+        customer_id=dumped.get("customer_id"),
+        handyman_id=dumped["handyman_id"] if "handyman_id" in dumped else ...,
+        provider_myself=dumped.get("provider_myself"),
+        ctx=ctx,
+    )
+    return {"data": data}
 
 
 @router.get(

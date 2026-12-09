@@ -45,6 +45,38 @@ class UpdateBookingNoteRequest(BaseModel):
     admin_note: str | None = Field(default=None, alias="adminNote")
 
 
+class PatchBookingOpsRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    clearance_meta: dict[str, Any] | None = Field(default=None, alias="clearanceMeta")
+    admin_commission: float | None = Field(default=None, alias="adminCommission")
+    admin_note: str | None = Field(default=None, alias="admin_note")
+    provider_id: UUID | None = None
+    customer_id: UUID | None = None
+    handyman_id: UUID | None = None
+    provider_myself: bool | None = Field(default=None, alias="providerMySelf")
+
+
+class CycleReminderSendRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    kind: Literal["payment_due", "cycle_end"] = "cycle_end"
+    channel: Literal["sms", "push", "both"] = "both"
+    offset_days: int | None = Field(default=None, alias="offsetDays")
+    due_at: str | None = Field(default=None, alias="dueAt")
+    amount: float | None = None
+    label: str | None = None
+    audience: Literal["customer", "provider", "both"] = "both"
+
+
+class BookingDocumentUpsertRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    doc_type: str = Field(alias="docType")
+    storage_url: str = Field(alias="storageUrl")
+    file_name: str | None = Field(default=None, alias="fileName")
+
+
 class InitiateBookingPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

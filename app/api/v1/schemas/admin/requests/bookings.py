@@ -35,6 +35,7 @@ class UpdateBookingStatusRequest(BaseModel):
     status: BookingStatus
     apply_commission: bool = Field(default=True, alias="applyCommission")
     commission_percent: float | None = Field(default=10.0, alias="commissionPercent")
+    commission_amount: float | None = Field(default=None, alias="commissionAmount")
     notify_provider: bool = Field(default=True, alias="notifyProvider")
     notify_customer: bool = Field(default=True, alias="notifyCustomer")
 

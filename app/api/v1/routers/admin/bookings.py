@@ -344,6 +344,7 @@ async def update_booking_status(
         new_status=body.status,
         apply_commission=body.apply_commission,
         commission_percent=body.commission_percent,
+        commission_amount=body.commission_amount,
         notify_provider=body.notify_provider,
         notify_customer=body.notify_customer,
         ctx=ctx,

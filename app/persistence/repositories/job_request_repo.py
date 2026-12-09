@@ -94,7 +94,7 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
                 title=payload.get("title"),
                 description=payload.get("description"),
                 price=str(payload.get("price")) if payload.get("price") is not None else None,
-                status=payload.get("status", "accepted"),
+                status=payload.get("status", "pending"),  # open for bidding only after admin Accept
                 accepted=bool(payload.get("accepted", False)),
                 is_paid=bool(payload.get("is_paid", False)),
                 bid_list=payload.get("bid_list") or payload.get("bidList") or [],

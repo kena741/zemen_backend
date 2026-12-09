@@ -173,6 +173,10 @@ class Settings(BaseSettings):
     # ponytail: ops SMS off by default; set OPS_ALERT_SMS_ENABLED=1 to enable
     OPS_ALERT_SMS_ENABLED: bool = False
     OPS_ALERT_SMS_TO: str = "+251941024355"
+    # Cloud Scheduler / cron: POST /admin/bookings/cycle-reminders/run with X-Cron-Secret
+    CRON_SECRET: str | None = None
+    # When false, cron endpoint returns skipped without sending
+    CYCLE_REMINDER_CRON_ENABLED: bool = True
 
     # Telegram Bot Webhook Integration - Environment-specific
     DEVELOPMENT_TELEGRAM_BOT_TOKEN: str | None = None

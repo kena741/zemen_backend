@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 BookingStatus = Literal[
@@ -44,11 +45,14 @@ from app.api.v1.schemas.admin.responses.bookings import (
     BookingWalletLedgerResponse,
     CommissionConfigResponse,
 )
-from app.core.security.admin_deps import AdminContext, require_admin_permission
+from app.config import settings
+from app.core.security.admin_deps import AdminContext, get_admin_context, require_admin_permission
+from app.core.security.deps import bearer
 from app.core.services import chapa_client
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.booking_ops_service import BookingOpsAdminService
 from app.core.services.admin.booking_service import BookingAdminService
+from app.jobs.cycle_reminders import run_cycle_reminder_cron
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
 from app.persistence.repositories.app_settings_repo import AppSettingsRepository
 from app.persistence.repositories.booking_admin_repo import BookingAdminRepository
@@ -186,6 +190,128 @@ async def list_cycle_reminders(
     ops = _get_booking_ops(db)
     rows = await ops.list_cycle_reminders(provider_id=provider_id, customer_id=customer_id)
     return {"data": rows}
+
+
+@router.post(
+    "/bookings/cycle-reminders/run",
+    operation_id="admin_bookings_cycle_reminders_run",
+    summary="Cron: auto-send due payment and cycle reminders",
+)
+async def run_cycle_reminders_cron(
+    request: Request,
+    db: Db,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    dry_run: bool = Query(default=False, alias="dryRun"),
+    channel: Literal["sms", "push", "both"] = Query(default="both"),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    if not settings.CYCLE_REMINDER_CRON_ENABLED and not dry_run:
+        return {"ok": True, "skipped": "CYCLE_REMINDER_CRON_ENABLED=false"}
+
+    secret = (settings.CRON_SECRET or "").strip()
+    header = (request.headers.get("x-cron-secret") or "").strip()
+    ctx: AdminContext | None = None
+    if secret and header and header == secret:
+        ctx = None
+    else:
+        if not creds:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Provide X-Cron-Secret or admin Bearer token",
+            )
+        ctx = await get_admin_context(request, creds, db)
+        if not ctx.can("notifications:write"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+            )
+
+    from app.api.v1.routers.admin.push import (
+        AdminPushNotifyRequest,
+        _customer_service,
+        _provider_service,
+        _wants_push,
+        _wants_sms,
+        admin_push_notify,
+    )
+    from app.core.sms.provider import get_sms_provider
+    from app.persistence.repositories.customer_repo import CustomerRepository
+    from app.persistence.repositories.provider_repo import ProviderRepository
+
+    async def notify_fn(**kwargs: Any) -> Any:
+        if ctx is not None:
+            req = AdminPushNotifyRequest(
+                audience=kwargs["audience"],
+                provider_id=kwargs.get("provider_id"),
+                customer_id=kwargs.get("customer_id"),
+                title=kwargs["title"],
+                body=kwargs["body"],
+                channel=kwargs.get("channel"),
+                route=kwargs.get("route"),
+                event="custom",
+            )
+            return await admin_push_notify(req, ctx, db)
+
+        result: dict[str, Any] = {
+            "ok": True,
+            "audience": kwargs["audience"],
+            "push": None,
+            "sms": None,
+        }
+        audience = kwargs["audience"]
+        title = kwargs["title"]
+        text = kwargs["body"]
+        ch = kwargs.get("channel")
+        if audience == "provider":
+            if _wants_push(ch):
+                result["push"] = await _provider_service(db).send_provider_push(
+                    provider_id=kwargs["provider_id"],
+                    title=title,
+                    body=text,
+                    route=kwargs.get("route"),
+                    ctx=None,
+                )
+            if _wants_sms(ch):
+                provider = await ProviderRepository(db).get_by_id(kwargs["provider_id"])
+                phone = (provider.phone_number if provider else None) or ""
+                result["sms"] = (
+                    {
+                        "sent": await get_sms_provider().send_sms(
+                            phone, f"{title}: {text}"[:400]
+                        ),
+                        "recipient": phone,
+                    }
+                    if phone
+                    else {"sent": False, "error": "no phone"}
+                )
+            return result
+        if _wants_push(ch):
+            result["push"] = await _customer_service(db).send_customer_push(
+                customer_id=kwargs["customer_id"],
+                title=title,
+                body=text,
+                route=kwargs.get("route"),
+                ctx=None,
+            )
+        if _wants_sms(ch):
+            customer = await CustomerRepository(db).get_by_id(kwargs["customer_id"])
+            phone = (customer.phone if customer else None) or ""
+            result["sms"] = (
+                {
+                    "sent": await get_sms_provider().send_sms(phone, f"{title}: {text}"[:400]),
+                    "recipient": phone,
+                }
+                if phone
+                else {"sent": False, "error": "no phone"}
+            )
+        return result
+
+    return await run_cycle_reminder_cron(
+        db,
+        notify_fn=notify_fn,
+        channel=channel,
+        dry_run=dry_run,
+        limit=limit,
+    )
 
 
 @router.get(

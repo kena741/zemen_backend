@@ -322,6 +322,87 @@ class BookingOpsAdminService:
         out.sort(key=lambda r: r.get("dueAt") or "")
         return out
 
+    @staticmethod
+    def rows_due_for_auto_send(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Pick reminders that should fire on today's cron run (not yet logged)."""
+        due: list[dict[str, Any]] = []
+        for row in rows:
+            if row.get("logEntry"):
+                continue
+            kind = row.get("kind")
+            if kind == "cycle_end" and row.get("activeMilestone") is not None:
+                due.append(row)
+            elif kind == "payment_due" and row.get("daysLeft") == 0:
+                due.append(row)
+        return due
+
+    async def run_scheduled_reminders(
+        self,
+        *,
+        channel: str = "both",
+        audience: str = "both",
+        dry_run: bool = False,
+        limit: int = 200,
+        notify_fn: Any,
+        ctx: AdminContext | None = None,
+    ) -> dict[str, Any]:
+        rows = await self.list_cycle_reminders()
+        candidates = self.rows_due_for_auto_send(rows)[: max(1, min(limit, 500))]
+        if dry_run:
+            return {
+                "ok": True,
+                "dryRun": True,
+                "candidateCount": len(candidates),
+                "sent": 0,
+                "failed": 0,
+                "candidates": [
+                    {
+                        "bookingId": r.get("bookingId"),
+                        "kind": r.get("kind"),
+                        "logKey": r.get("logKey"),
+                        "dueAt": r.get("dueAt"),
+                        "label": r.get("label"),
+                    }
+                    for r in candidates
+                ],
+            }
+
+        sent = 0
+        failed = 0
+        errors: list[dict[str, str]] = []
+        for row in candidates:
+            try:
+                await self.send_cycle_reminder(
+                    UUID(str(row["bookingId"])),
+                    kind=str(row.get("kind") or "cycle_end"),
+                    channel=channel,
+                    offset_days=row.get("activeMilestone"),
+                    due_at=row.get("dueAt"),
+                    amount=row.get("amount"),
+                    label=row.get("label"),
+                    audience=audience,
+                    notify_fn=notify_fn,
+                    ctx=ctx,
+                )
+                sent += 1
+            except Exception as exc:  # ponytail: keep cron batch going; log per-row failure
+                failed += 1
+                errors.append(
+                    {
+                        "bookingId": str(row.get("bookingId")),
+                        "logKey": str(row.get("logKey")),
+                        "error": str(exc),
+                    }
+                )
+        return {
+            "ok": failed == 0,
+            "dryRun": False,
+            "candidateCount": len(candidates),
+            "sent": sent,
+            "failed": failed,
+            "errors": errors[:20],
+        }
+
     async def send_cycle_reminder(
         self,
         booking_id: UUID,

@@ -83,15 +83,16 @@ async def seed(email: str, password: str, full_name: str) -> None:
                 session.add(role)
                 print(f"Created role: {meta['slug']}")
 
-        # 2. Check if user already exists
+        # 2. Check if admin user already exists
         user_res = await session.execute(
-            select(User).where(User.email == clean_email)
+            select(User).where(User.email == clean_email, User.role == "admin")
         )
         user = user_res.scalar_one_or_none()
 
         if not user:
             user = User(
                 id=uuid.uuid4(),
+                role="admin",
                 email=clean_email,
                 hashed_password=hash_password(password),
                 is_active=True,

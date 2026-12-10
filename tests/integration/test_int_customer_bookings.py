@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.persistence.sqlalchemy.models.booking import ServiceOffer
+from app.persistence.sqlalchemy.models.finance import Payment
 
 
 @pytest.mark.asyncio
@@ -235,6 +236,18 @@ async def test_customer_prepayment_and_recurring_booking_flow(
     assert rem_resp.status_code == 200
     assert float(rem_resp.json()["amount"]) == 700.0
     assert rem_resp.json()["newBalance"] == 200.0
+
+    # Option A: both deposit and remaining balance are recorded in payments table
+    pay_rows = (
+        await db_session.execute(
+            select(Payment)
+            .where(Payment.booking_id == created["id"])
+            .order_by(Payment.created_at.asc())
+        )
+    ).scalars().all()
+    assert len(pay_rows) == 2
+    assert [float(p.amount) for p in pay_rows] == [300.0, 700.0]
+    assert all(p.status == "payment_completed" and p.payment_method == "wallet" for p in pay_rows)
 
 
 @pytest.mark.asyncio

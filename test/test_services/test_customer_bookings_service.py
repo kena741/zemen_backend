@@ -343,7 +343,7 @@ class TestCustomerBookingsService:
         )
 
         with patch(
-            "app.core.services.customer.customer_bookings_service.payment_writes.pay_booking_with_wallet",
+            "app.core.services.customer.customer_bookings_service.PaymentService.pay_booking_with_wallet",
             new=AsyncMock(return_value={"ok": True, "bookingId": str(bid)}),
         ) as mock_pay:
             res = await svc.pay_with_wallet(ctx, bid, full_obligation=Decimal("500"))

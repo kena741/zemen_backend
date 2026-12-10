@@ -81,11 +81,37 @@ def test_chapa_verifications(api_client, mock_payment_service):
         "feature": True,
     }
 
-    client = api_client()
-    client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
+    unauth_client = api_client()
+    unauth_client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
+    assert unauth_client.post(
+        "/api/v1/payments/provider-activation/verify",
+        json={"txRef": "tx_act_123", "providerId": str(prov_id), "amount": 500.0},
+    ).status_code == 401
+    assert unauth_client.post(
+        "/api/v1/payments/featured-request/verify",
+        json={
+            "txRef": "tx_feat_123",
+            "providerId": str(prov_id),
+            "serviceId": str(srv_id),
+            "amount": 250.0,
+        },
+    ).status_code == 401
+    assert unauth_client.post(
+        "/api/v1/payments/chapa/initialize",
+        json={"amount": 250.0, "currency": "ETB"},
+    ).status_code == 401
+
+    provider_ctx = AuthContext(
+        user_id=uuid4(),
+        email="provider@example.com",
+        roles=["provider"],
+        provider_id=prov_id,
+    )
+    prov_client = api_client(auth_context=provider_ctx)
+    prov_client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
 
     # Activation verify
-    res_act = client.post(
+    res_act = prov_client.post(
         "/api/v1/payments/provider-activation/verify",
         json={"txRef": "tx_act_123", "providerId": str(prov_id), "amount": 500.0},
     )
@@ -93,7 +119,7 @@ def test_chapa_verifications(api_client, mock_payment_service):
     assert res_act.json()["activation_paid"] is True
 
     # Tier verify
-    res_tier = client.post(
+    res_tier = prov_client.post(
         "/api/v1/payments/service-tier/verify",
         json={"txRef": "tx_tier_123", "providerId": str(prov_id), "tierMax": 10, "amount": 1000.0},
     )
@@ -101,7 +127,7 @@ def test_chapa_verifications(api_client, mock_payment_service):
     assert res_tier.json()["service_tier_max"] == 10
 
     # Featured verify
-    res_feat = client.post(
+    res_feat = prov_client.post(
         "/api/v1/payments/featured-request/verify",
         json={
             "txRef": "tx_feat_123",
@@ -122,7 +148,7 @@ def test_chapa_verifications(api_client, mock_payment_service):
             "message": "Hosted Link",
         }
     )
-    res_init = client.post(
+    res_init = prov_client.post(
         "/api/v1/payments/chapa/initialize",
         json={
             "amount": 250.0,
@@ -152,7 +178,7 @@ def test_chapa_verifications(api_client, mock_payment_service):
             }
         ]
     )
-    res_plans = client.get("/api/v1/payments/plans")
+    res_plans = unauth_client.get("/api/v1/payments/plans")
     assert res_plans.status_code == 200
     assert len(res_plans.json()) == 1
     assert res_plans.json()[0]["serviceLimit"] == 2
@@ -166,14 +192,6 @@ def test_chapa_verifications(api_client, mock_payment_service):
             "message": "Hosted Link",
         }
     )
-    provider_ctx = AuthContext(
-        user_id=uuid4(),
-        email="provider@example.com",
-        roles=["provider"],
-        provider_id=prov_id,
-    )
-    prov_client = api_client(auth_context=provider_ctx)
-    prov_client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
 
     res_tier_init = prov_client.post(
         "/api/v1/payments/service-tier/initiate",
@@ -182,6 +200,147 @@ def test_chapa_verifications(api_client, mock_payment_service):
     assert res_tier_init.status_code == 200
     assert res_tier_init.json()["checkoutUrl"] == "https://checkout.chapa.co/checkout/web/tier-init-123"
     assert res_tier_init.json()["txRef"] == "tier-prov-123"
+
+
+def test_chapa_verify_routes_booking_to_verify_and_apply(api_client, monkeypatch):
+    from unittest.mock import patch
+
+    booking_id = uuid4()
+    cust_id = uuid4()
+    user_id = uuid4()
+
+    assert api_client().post(
+        "/api/v1/payments/chapa/verify",
+        json={"txRef": "tx-bkg-123", "purpose": "booking", "bookingId": str(booking_id)},
+    ).status_code == 401
+
+    cust_ctx = AuthContext(
+        user_id=user_id,
+        email="cust@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    cust_client = api_client(auth_context=cust_ctx)
+    mock_svc = AsyncMock()
+    mock_svc.chapa_http = None
+    cust_client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_svc
+
+    apply_mock = AsyncMock(
+        return_value={
+            "status": "success",
+            "purpose": "booking",
+            "tx_ref": "tx-bkg-123",
+            "booking_id": str(booking_id),
+            "amount": "500.00",
+            "created": True,
+        }
+    )
+    with patch("app.api.v1.routers.payments.bookings.PaymentService.verify_and_apply", apply_mock):
+        res = cust_client.post(
+            "/api/v1/payments/chapa/verify",
+            json={
+                "txRef": "tx-bkg-123",
+                "purpose": "booking",
+                "bookingId": str(booking_id),
+                "remainingBalance": True,
+            },
+        )
+    assert res.status_code == 200
+    assert res.json()["status"] == "success"
+    apply_mock.assert_awaited_once()
+    assert apply_mock.await_args.kwargs["purpose"] == "booking"
+    assert apply_mock.await_args.kwargs["booking_id"] == booking_id
+    assert apply_mock.await_args.kwargs["remaining_balance"] is True
+
+
+def test_chapa_webhook_signature_and_booking_fulfillment(api_client, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from app.config import settings
+    from app.core.services.chapa_client import ChapaVerifyResult
+
+    monkeypatch.setattr(settings, "CHAPA_WEBHOOK_SECRET", "whsec_test_123")
+    booking_id = uuid4()
+    cust_id = uuid4()
+    tx_ref = f"bkg-{booking_id.hex[:8]}-rem-abc1"
+
+    client = api_client()
+    mock_svc = AsyncMock()
+    mock_svc.chapa_http = None
+    client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_svc
+
+    payload_bytes = json.dumps({"tx_ref": tx_ref, "status": "success"}).encode("utf-8")
+
+    # Bad signature -> 401
+    bad_res = client.post(
+        "/api/v1/payments/chapa/webhook",
+        content=payload_bytes,
+        headers={"x-chapa-signature": "bad-sig", "content-type": "application/json"},
+    )
+    assert bad_res.status_code == 401
+
+    good_sig = hmac.new(b"whsec_test_123", payload_bytes, hashlib.sha256).hexdigest()
+    booking = SimpleNamespace(
+        id=booking_id,
+        customer_id=cust_id,
+        status="accepted",
+        payment_completed=True,
+        total_amount=Decimal("300.00"),
+        sub_total=Decimal("1000.00"),
+        price=Decimal("1000.00"),
+        service_details={"fullTotalAmount": 1000.0},
+        extra_charge_amount=None,
+    )
+    pending_pay = SimpleNamespace(
+        id=uuid4(),
+        booking_id=booking_id,
+        customer_id=cust_id,
+        amount=Decimal("700.00"),
+        status="pending_payment",
+    )
+
+    fake_pay_repo = AsyncMock()
+    fake_pay_repo.get_by_provider_ref = AsyncMock(return_value=pending_pay)
+    apply_mock = AsyncMock(
+        return_value={"status": "success", "purpose": "booking", "tx_ref": tx_ref, "created": True}
+    )
+
+    with (
+        patch(
+            "app.api.v1.routers.payments.bookings.chapa_client.verify_tx_ref",
+            AsyncMock(
+                return_value=ChapaVerifyResult(
+                    tx_ref=tx_ref, amount=Decimal("700.00"), currency="ETB", raw_status="success"
+                )
+            ),
+        ),
+        patch(
+            "app.api.v1.routers.payments.bookings.PaymentRepository",
+            return_value=fake_pay_repo,
+        ),
+        patch(
+            "app.api.v1.routers.payments.bookings.MobileBookingRepository.get_booking_entity",
+            AsyncMock(return_value=booking),
+        ),
+        patch(
+            "app.api.v1.routers.payments.bookings.PaymentService.apply_booking_payment",
+            apply_mock,
+        ),
+    ):
+        ok_res = client.post(
+            "/api/v1/payments/chapa/webhook",
+            content=payload_bytes,
+            headers={"x-chapa-signature": good_sig, "content-type": "application/json"},
+        )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["status"] == "success"
+    apply_mock.assert_awaited_once()
+    assert apply_mock.await_args.kwargs["remaining_balance"] is True
+    assert apply_mock.await_args.kwargs["paid_amount"] == Decimal("700.00")
 
 
 

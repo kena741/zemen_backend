@@ -47,3 +47,21 @@ async def test_get_by_provider_ref_queries():
     assert row is not None
     assert row.provider_ref == "tx1"
     session.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sum_completed_and_cancel_completed_for_booking():
+    from decimal import Decimal
+
+    session = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[
+            SimpleNamespace(scalar_one_or_none=lambda: Decimal("1000.00")),
+            SimpleNamespace(rowcount=2),
+        ]
+    )
+    repo = PaymentRepository(session)
+    total = await repo.sum_completed_for_booking(uuid4())
+    assert total == Decimal("1000.00")
+    cancelled = await repo.cancel_completed_for_booking(uuid4())
+    assert cancelled == 2

@@ -42,6 +42,14 @@ class PayBookingWalletBody(MobileApiSchema):
     remaining_balance: bool = Field(default=False, alias="remainingBalance")
     full_obligation: float | None = Field(default=None, alias="fullObligation")
 
+
+class CreateFromPaymentBody(MobileApiSchema):
+    tx_ref: str = Field(alias="txRef")
+    amount: float | Decimal = 0
+    gateway: str = "telebirr"
+    booking: BookingCreate
+
+
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
@@ -120,6 +128,68 @@ async def create_or_update_booking(
         actor_provider_id=ctx.provider_id,
     )
     return BookingOut.model_validate(created)
+
+
+@router.post(
+    "/create-with-wallet",
+    summary="Atomic Initial Payment: create Booking + wallet debit (no unpaid Booking)",
+)
+async def create_booking_with_wallet(
+    body: BookingCreate,
+    ctx: RequireCustomer,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
+) -> dict[str, Any]:
+    assert ctx.customer_id is not None
+
+    async def _create(payload: dict[str, Any]):
+        return await service.create_or_update_booking(
+            actor_user_id=ctx.user_id,
+            actor_role="customer",
+            payload=payload,
+            actor_customer_id=ctx.customer_id,
+            actor_provider_id=None,
+        )
+
+    return await payment_writes.create_booking_with_wallet(
+        db,
+        ctx=ctx,
+        create_booking=_create,
+        payload=body.model_dump(exclude_unset=True),
+    )
+
+
+@router.post(
+    "/create-from-payment",
+    summary="Idempotent Initial Payment: create paid Booking after gateway settlement",
+)
+async def create_booking_from_payment(
+    body: CreateFromPaymentBody,
+    ctx: RequireCustomer,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
+) -> dict[str, Any]:
+    assert ctx.customer_id is not None
+
+    async def _create(payload: dict[str, Any]):
+        return await service.create_or_update_booking(
+            actor_user_id=ctx.user_id,
+            actor_role="customer",
+            payload=payload,
+            actor_customer_id=ctx.customer_id,
+            actor_provider_id=None,
+        )
+
+    amount = Decimal(str(body.amount or 0))
+    return await payment_writes.create_booking_from_gateway_payment(
+        db,
+        ctx=ctx,
+        tx_ref=body.tx_ref,
+        amount=amount,
+        gateway=(body.gateway or "telebirr").strip().lower(),
+        create_booking=_create,
+        payload=body.booking.model_dump(exclude_unset=True),
+    )
 
 
 @router.get(

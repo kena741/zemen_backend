@@ -93,6 +93,16 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             handyman_name=handyman_name,
         )
 
+    async def get_booking_entity(self, booking_id: UUID) -> BookedService | None:
+        """Fetch raw BookedService ORM row for transactional payment updates."""
+        stmt = select(BookedService).where(BookedService.id == booking_id)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def flush_changes(self) -> None:
+        """Flush pending booking changes within the current transaction."""
+        await self.session.flush()
+
     async def get_by_id_enriched(self, booking_id: UUID) -> BookingDomain | None:
         stmt = (
             select(
@@ -382,12 +392,15 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         return out
 
     async def get_escrow_amount(self, booking_id: UUID) -> Decimal | None:
-        stmt = select(Payment.amount).where(
+        stmt = select(func.coalesce(func.sum(Payment.amount), Decimal("0"))).where(
             Payment.booking_id == booking_id,
-            Payment.status == "paid",
+            Payment.status == "payment_completed",
         )
         res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
+        total = res.scalar_one_or_none()
+        if total is None or Decimal(str(total)) <= 0:
+            return None
+        return Decimal(str(total))
 
     async def has_refund_transaction(self, booking_id: UUID) -> bool:
         stmt = select(func.count(WalletTransaction.id)).where(
@@ -407,8 +420,9 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         amount: Decimal,
         note: str,
     ) -> None:
-        # 1. Update customer wallet amount
-        c_stmt = select(Customer).where(Customer.id == customer_id)
+        now = datetime.now(timezone.utc)
+        # 1. Lock customer row and credit wallet amount
+        c_stmt = select(Customer).where(Customer.id == customer_id).with_for_update()
         c_res = await self.session.execute(c_stmt)
         customer = c_res.scalar_one_or_none()
         if customer:
@@ -426,9 +440,21 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             payment_type="wallet",
             transaction_id=str(booking_id),
             note=note,
-            created_date=datetime.now(timezone.utc),
+            created_date=now,
         )
         self.session.add(tx)
+
+        # 3. Transition completed Payment rows and booking payment_status to payment_cancelled
+        await self.session.execute(
+            update(Payment)
+            .where(Payment.booking_id == booking_id, Payment.status == "payment_completed")
+            .values(status="payment_cancelled", updated_at=now)
+        )
+        await self.session.execute(
+            update(BookedService)
+            .where(BookedService.id == booking_id)
+            .values(payment_status="payment_cancelled", payment_completed=False)
+        )
         await self.session.commit()
 
     async def upsert_payment_record(
@@ -436,18 +462,26 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         booking_id: UUID,
         customer_id: UUID,
         amount: Decimal,
-        status: str = "paid",
+        status: str = "payment_completed",
         payment_method: str = "chapa",
         provider_ref: str | None = None,
+        provider: str | None = None,
     ) -> None:
-        stmt = select(Payment).where(Payment.booking_id == booking_id)
+        stmt = (
+            select(Payment)
+            .where(Payment.booking_id == booking_id)
+            .order_by(Payment.created_at.desc().nullslast())
+            .limit(1)
+        )
         res = await self.session.execute(stmt)
         existing = res.scalar_one_or_none()
         now = datetime.now(timezone.utc)
+        resolved_provider = provider or payment_method
         if existing:
             existing.amount = amount
             existing.status = status
             existing.payment_method = payment_method
+            existing.provider = resolved_provider
             existing.provider_ref = provider_ref
             existing.updated_at = now
         else:
@@ -459,7 +493,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                 currency="ETB",
                 status=status,
                 payment_method=payment_method,
-                provider="chapa",
+                provider=resolved_provider,
                 provider_ref=provider_ref,
                 created_at=now,
                 updated_at=now,

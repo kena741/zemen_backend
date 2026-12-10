@@ -29,6 +29,7 @@ ALEMBIC_VERIFIED_TABLES = {
     "service",
     "service_likes",
     "booked_service",
+    "payments",
     "users",
     "document_deliveries",
     "provider_document_requests",

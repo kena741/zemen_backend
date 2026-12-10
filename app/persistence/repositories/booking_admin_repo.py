@@ -256,21 +256,74 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         booking_id: UUID,
         payment_method: str = "chapa",
         tx_ref: str | None = None,
+        provider: str | None = None,
     ) -> BookedService | None:
+        from datetime import datetime, timezone
+        from uuid import uuid4
+
         stmt = (
             update(self.model)
             .where(self.model.id == booking_id)
-            .values(payment_completed=True, payment_status="payment_completed")
+            .values(
+                payment_completed=True,
+                payment_status="payment_completed",
+                payment_type=payment_method,
+            )
             .returning(self.model)
         )
         res = await self.session.execute(stmt)
         booking = res.scalar_one_or_none()
-        if booking:
-            # Update payments record if exists
-            await self.session.execute(
-                update(Payment)
-                .where(Payment.booking_id == booking_id)
-                .values(status="payment_completed", payment_method=payment_method, provider_ref=tx_ref)
+        if not booking:
+            return None
+
+        now = datetime.now(timezone.utc)
+        clean_ref = (tx_ref or "").strip() or None
+        resolved_provider = provider or payment_method
+
+        existing: Payment | None = None
+        if clean_ref is not None:
+            existing = (
+                await self.session.execute(
+                    select(Payment).where(Payment.provider_ref == clean_ref).limit(1)
+                )
+            ).scalar_one_or_none()
+
+        if existing is None:
+            existing = (
+                await self.session.execute(
+                    select(Payment)
+                    .where(
+                        Payment.booking_id == booking_id,
+                        Payment.status == "pending_payment",
+                    )
+                    .order_by(Payment.created_at.desc().nullslast())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+        if existing is not None:
+            existing.status = "payment_completed"
+            existing.payment_method = payment_method
+            existing.provider = resolved_provider
+            if clean_ref is not None:
+                existing.provider_ref = clean_ref
+            existing.updated_at = now
+        elif booking.customer_id is not None:
+            amt = booking.total_amount or booking.sub_total or booking.price or Decimal("0")
+            self.session.add(
+                Payment(
+                    id=uuid4(),
+                    booking_id=booking.id,
+                    customer_id=booking.customer_id,
+                    amount=Decimal(str(amt)),
+                    currency="ETB",
+                    status="payment_completed",
+                    payment_method=payment_method,
+                    provider=resolved_provider,
+                    provider_ref=clean_ref,
+                    created_at=now,
+                    updated_at=now,
+                )
             )
         return booking
 

@@ -1,13 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistence.sqlalchemy.base import Base
 from app.persistence.sqlalchemy.enums import PAYMENT_STATUS
+
+if TYPE_CHECKING:
+    from app.persistence.sqlalchemy.models.booking import BookedService
+    from app.persistence.sqlalchemy.models.identity import Customer
 
 
 class Payment(Base):
@@ -26,8 +31,11 @@ class Payment(Base):
     payment_method: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    booking: Mapped["BookedService | None"] = relationship("BookedService", back_populates="payments")
+    customer: Mapped["Customer"] = relationship("Customer", back_populates="payments")
 
 
 class WalletTransaction(Base):

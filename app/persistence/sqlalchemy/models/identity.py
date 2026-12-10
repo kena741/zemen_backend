@@ -1,14 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column, synonym
+from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 
 from app.persistence.sqlalchemy.base import Base
 from app.persistence.sqlalchemy.enums import COMPANY_VERIFICATION_STATUS, PROVIDER_TYPE
+
+if TYPE_CHECKING:
+    from app.persistence.sqlalchemy.models.finance import Payment
 
 
 class Customer(Base):
@@ -38,6 +41,8 @@ class Customer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    payments: Mapped[list["Payment"]] = relationship("Payment", back_populates="customer")
 
 
 class Provider(Base):

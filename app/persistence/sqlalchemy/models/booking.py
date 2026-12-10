@@ -1,13 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistence.sqlalchemy.base import Base
 from app.persistence.sqlalchemy.enums import BOOKING_STATUS, FEATURE_REQUEST_STATUS, PAYMENT_STATUS
+
+if TYPE_CHECKING:
+    from app.persistence.sqlalchemy.models.finance import Payment
 
 
 class BookedService(Base):
@@ -78,6 +82,12 @@ class BookedService(Base):
     admin_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_cycle_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+    payments: Mapped[list["Payment"]] = relationship(
+        "Payment",
+        back_populates="booking",
+        order_by="Payment.created_at",
     )
 
 

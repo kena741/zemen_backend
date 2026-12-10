@@ -28,6 +28,18 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
         except (ValueError, TypeError):
             return None
 
+    @staticmethod
+    def _coerce_datetime(value: datetime | str | None) -> datetime | None:
+        if value is None or isinstance(value, datetime):
+            return value
+        raw = str(value).strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
     def to_domain(
         self,
         entity: ServiceOffer,
@@ -67,10 +79,10 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
             message=data.get("message"),
             status=data.get("status", "pending"),
             booking_id=self._coerce_uuid(data.get("booking_id")),
-            expires_at=data.get("expires_at"),
+            expires_at=self._coerce_datetime(data.get("expires_at")),
             created_at=data.get("created_at") or now,
             updated_at=data.get("updated_at") or now,
-            booking_date=data.get("booking_date"),
+            booking_date=self._coerce_datetime(data.get("booking_date")),
             booking_address=data.get("booking_address"),
             service_description=data.get("service_description"),
         )

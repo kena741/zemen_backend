@@ -990,6 +990,10 @@ async def _step6_recurring_coupon_tax_extra_payout_and_refund_flow(
     assert any(tx.is_credit is True and Decimal(str(tx.amount)) == expected_refund for tx in refund_txs)
 
 
+@pytest.mark.skipif(
+    not (settings.CHAPA_SECRET_KEY or "").strip(),
+    reason="Requires live CHAPA_SECRET_KEY in environment",
+)
 @pytest.mark.asyncio
 async def test_e2e_full_marketplace_booking_and_payment_flow(
     client: AsyncClient,

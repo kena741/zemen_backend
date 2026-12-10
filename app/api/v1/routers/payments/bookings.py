@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -52,6 +53,9 @@ async def initialize_chapa_payment(
     callback_url = body.callback_url
     purpose_clean = (body.purpose or ("booking" if body.booking_id else "")).strip().lower()
 
+    booking_record = None
+    booking_due_amount = Decimal("0.00")
+    booking_customer_id = ctx.customer_id
     if purpose_clean == "booking" or body.booking_id is not None:
         if body.booking_id is None:
             raise HTTPException(
@@ -59,42 +63,32 @@ async def initialize_chapa_payment(
                 detail="bookingId is required for booking payment",
             )
         payment_service = PaymentService(db)
-        booking = await payment_service.booking_payments.get_owned_booking(body.booking_id, ctx)
+        booking_record = await payment_service.booking_payments.get_owned_booking(body.booking_id, ctx)
         is_top_up = body.remaining_balance or body.extra_payment
-        if booking.payment_completed is True and not is_top_up:
+        if booking_record.payment_completed is True and not is_top_up:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Booking already paid")
 
-        due_amount, _ = await payment_service.resolve_booking_due(
-            booking,
+        booking_due_amount, _ = await payment_service.resolve_booking_due(
+            booking_record,
             remaining_balance=body.remaining_balance,
             extra_payment=body.extra_payment,
         )
-        if due_amount <= 0:
+        if booking_due_amount <= 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="No payment due for booking",
             )
-        amount = float(due_amount)
+        amount = float(booking_due_amount)
         phase = "ext" if body.extra_payment else ("rem" if body.remaining_balance else "init")
         if not tx_ref:
             tx_ref = f"bkg-{body.booking_id.hex[:8]}-{phase}-{secrets.token_hex(4)}"
 
-        resolved_customer_id = booking.customer_id or ctx.customer_id
-        if resolved_customer_id is None:
+        booking_customer_id = booking_record.customer_id or ctx.customer_id
+        if booking_customer_id is None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Customer not resolved for booking payment",
             )
-        await PaymentRepository(db).create_payment(
-            booking_id=booking.id,
-            customer_id=resolved_customer_id,
-            amount=due_amount,
-            payment_method="chapa",
-            provider="chapa",
-            provider_ref=tx_ref,
-            currency=body.currency or "ETB",
-            status="pending_payment",
-        )
         if not callback_url:
             if settings.CHAPA_CALLBACK_URL:
                 callback_url = settings.CHAPA_CALLBACK_URL
@@ -121,6 +115,17 @@ async def initialize_chapa_payment(
         callback_url=callback_url,
         return_url=body.return_url,
     )
+    if booking_record is not None and booking_customer_id is not None:
+        await PaymentRepository(db).create_payment(
+            booking_id=booking_record.id,
+            customer_id=booking_customer_id,
+            amount=booking_due_amount,
+            payment_method="chapa",
+            provider="chapa",
+            provider_ref=tx_ref,
+            currency=body.currency or "ETB",
+            status="pending_payment",
+        )
     return ChapaInitializeResponse.model_validate(res)
 
 

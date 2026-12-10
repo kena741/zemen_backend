@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.security.deps import AuthContext
-from app.core.services import payment_writes
+from app.core.services.payment_service import PaymentService
 from app.core.services.customer.booking_pricing import (
     BookingPriceBreakdown,
     build_service_details_snapshot,
@@ -271,8 +271,7 @@ class CustomerBookingsService:
         remaining_balance: bool = False,
         full_obligation: Decimal | None = None,
     ) -> dict[str, Any]:
-        return await payment_writes.pay_booking_with_wallet(
-            self.booking_repo.session,
+        return await PaymentService(self.booking_repo.session).pay_booking_with_wallet(
             ctx=ctx,
             booking_id=booking_id,
             extra_payment=extra_payment,

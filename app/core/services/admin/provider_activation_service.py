@@ -86,7 +86,7 @@ class ProviderActivationAdminService:
         first_name = parts[0] if parts else "Provider"
         last_name = parts[-1] if len(parts) > 1 else "User"
         email = provider.email or "provider@example.com"
-        callback_url = settings.CHAPA_CALLBACK_URL or f"{settings.API_V1_PREFIX}/payments/provider-activation/webhook"
+        callback_url = settings.CHAPA_CALLBACK_URL or None
         init_res = await chapa_client.initialize_transaction(
             amount=fee_amount,
             currency="ETB",

@@ -157,19 +157,22 @@ class BookingAdminService:
         )
         self.booking_repo.session.add(booking_entity)
 
-        # Create Payment entity
-        payment_entity = Payment(
-            id=payment_id,
-            booking_id=booking_id,
-            customer_id=customer_id,
-            amount=Decimal(str(total_amt)),
-            currency="ETB",
-            status=payment_status_val,
-            payment_method=payment_path,
-            created_at=now,
-            updated_at=now,
-        )
-        self.booking_repo.session.add(payment_entity)
+        # Create Payment entity when paid upfront (pay_later creates Payment on collection/verify)
+        if payment_completed:
+            payment_entity = Payment(
+                id=payment_id,
+                booking_id=booking_id,
+                customer_id=customer_id,
+                amount=Decimal(str(total_amt)),
+                currency="ETB",
+                status=payment_status_val,
+                payment_method=payment_path,
+                provider="wallet" if payment_path == "wallet" else "admin",
+                provider_ref=f"admin:{booking_id}" if payment_path == "mark_paid" else None,
+                created_at=now,
+                updated_at=now,
+            )
+            self.booking_repo.session.add(payment_entity)
 
         # In-app notification to provider
         notif = Notification(
@@ -436,7 +439,12 @@ class BookingAdminService:
                     detail=f"Paid amount ({chapa_res.amount}) is less than booking total ({b.total_amount})",
                 )
 
-        await self.booking_repo.mark_payment_completed(booking_id)
+        await self.booking_repo.mark_payment_completed(
+            booking_id,
+            payment_method="chapa",
+            tx_ref=tx_ref,
+            provider="chapa",
+        )
 
         await self.audit_service.log_action(
             action="verify_payment",
@@ -460,7 +468,38 @@ class BookingAdminService:
         ctx: AdminContext | None = None,
     ) -> dict[str, Any]:
         b = await self.get_booking(booking_id)
-        await self.booking_repo.mark_payment_completed(booking_id, payment_method=mode)
+        if mode == "wallet":
+            if not b.customer_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Booking has no customer")
+            from app.core.services import ledger
+
+            amt = Decimal(str(b.total_amount or 0)).quantize(Decimal("0.01"))
+            if amt > 0:
+                cust = await self.customer_repo.get_by_id(b.customer_id)
+                if not cust:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+                bal = ledger.parse_money(cust.wallet_amount)
+                if amt > bal:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Insufficient wallet balance. Required: {amt}, Available: {bal}",
+                    )
+                await ledger.apply_ledger(
+                    self.booking_repo.session,
+                    kind="customer",
+                    owner_id=b.customer_id,
+                    user_id=cust.user_id,
+                    amount=amt,
+                    is_credit=False,
+                    note="Recollected booking payment via wallet",
+                    transaction_id=str(booking_id),
+                    payment_type="wallet",
+                )
+        await self.booking_repo.mark_payment_completed(
+            booking_id,
+            payment_method=mode,
+            provider="wallet" if mode == "wallet" else "admin",
+        )
 
         await self.audit_service.log_action(
             action="recollect_payment",
@@ -526,6 +565,7 @@ class BookingAdminService:
         commission_amount: float | None = None,
         complete_job: bool = False,
         replace_existing_payout: bool = False,
+        payment_method: str = "telebirr",
         ctx: AdminContext | None = None,
     ) -> dict[str, Any]:
         settlement = self._compute_hybrid_settlement(
@@ -551,18 +591,22 @@ class BookingAdminService:
                 detail="Booking has no customer",
             )
 
+        now = datetime.now(timezone.utc)
         payment_id = uuid4()
+        resolved_method = (payment_method or "telebirr").strip() or "telebirr"
         self.booking_repo.session.add(
             Payment(
                 id=payment_id,
                 booking_id=booking_id,
                 customer_id=booking.customer_id,
                 amount=Decimal(str(settlement["platformCollected"])),
+                currency="ETB",
                 status="payment_completed",
-                payment_method="telebirr",
-                provider="telebirr",
+                payment_method=resolved_method,
+                provider=resolved_method,
                 provider_ref=str(payment_id),
-                created_at=datetime.now(timezone.utc),
+                created_at=now,
+                updated_at=now,
             )
         )
 

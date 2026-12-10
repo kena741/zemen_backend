@@ -15,10 +15,12 @@ class ChapaVerifyBody(MobileApiSchema):
     tx_ref: str = Field(alias="txRef")
     purpose: str = "booking"
     booking_id: UUID | None = Field(default=None, alias="bookingId")
+    remaining_balance: bool = Field(default=False, alias="remainingBalance")
+    extra_payment: bool = Field(default=False, alias="extraPayment")
 
 
 class ChapaInitializeRequest(MobileApiSchema):
-    amount: float
+    amount: float | None = None
     currency: str = "ETB"
     email: str = "customer@example.com"
     first_name: str = Field(default="Customer", alias="firstName")
@@ -27,6 +29,10 @@ class ChapaInitializeRequest(MobileApiSchema):
     tx_ref: str | None = Field(default=None, alias="txRef")
     callback_url: str | None = Field(default=None, alias="callbackUrl")
     return_url: str | None = Field(default=None, alias="returnUrl")
+    purpose: str | None = None
+    booking_id: UUID | None = Field(default=None, alias="bookingId")
+    remaining_balance: bool = Field(default=False, alias="remainingBalance")
+    extra_payment: bool = Field(default=False, alias="extraPayment")
 
 
 class ChapaInitializeResponse(MobileApiSchema):
@@ -101,7 +107,7 @@ class WalletTopupVerifyRequest(MobileApiSchema):
 
 
 class TelebirrInitializeRequest(MobileApiSchema):
-    amount: float
+    amount: float | None = None
     purpose: str = "wallet"
     return_url: str | None = Field(default=None, alias="returnUrl")
     return_path: str | None = Field(default=None, alias="returnPath")
@@ -110,6 +116,8 @@ class TelebirrInitializeRequest(MobileApiSchema):
     provider_id: UUID | None = Field(default=None, alias="providerId")
     booking_id: UUID | None = Field(default=None, alias="bookingId")
     service_id: UUID | None = Field(default=None, alias="serviceId")
+    remaining_balance: bool = Field(default=False, alias="remainingBalance")
+    extra_payment: bool = Field(default=False, alias="extraPayment")
     email: str | None = None
     first_name: str | None = Field(default=None, alias="firstName")
     last_name: str | None = Field(default=None, alias="lastName")

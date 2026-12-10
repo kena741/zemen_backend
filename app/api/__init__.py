@@ -56,8 +56,11 @@ def create_app() -> FastAPI:
             {"name": "Reviews", "description": "review_customer reads"},
             {"name": "Notifications", "description": "notification inbox"},
             {"name": "Telegram", "description": "Telegram bot webhook and invite tracking"},
-            {"name": "Wallet", "description": "Read-only wallet / withdrawal ledger"},
-            {"name": "Payments", "description": "Plan 4 scaffold — Edge Functions remain source of truth"},
+            {"name": "Wallet", "description": "Wallet balances, ledger transactions, withdrawals, and payout methods"},
+            {"name": "Payment Configurations", "description": "Payment gateway settings, platform taxes, supported banks, and readiness"},
+            {"name": "Booking Payments", "description": "Booking gateway checkout, verification, completion payouts, and refunds"},
+            {"name": "Service Tier Payments", "description": "Provider subscription plans, tier upgrades, activation, and featured service payments"},
+            {"name": "Wallet Payments", "description": "Wallet top-up verification and fulfillment"},
             {"name": "Admin", "description": "lolelink-admin: admin-role checks + admin_activity_log on every write"},
         ],
     )

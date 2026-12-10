@@ -18,7 +18,7 @@ from app.api.v1.schemas.wallet import (
     WithdrawalOut,
 )
 from app.core.security.deps import RequireAuth, RequireProvider
-from app.core.services import payment_writes
+from app.core.services.payment_service import PaymentService
 from app.core.services.wallet_service import WalletService
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.provider_payment_method_repo import ProviderPaymentMethodRepository
@@ -144,7 +144,7 @@ async def cancel_withdrawal(
     ctx: RequireProvider,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WithdrawalOut:
-    row = await payment_writes.cancel_pending_withdrawal(db, ctx=ctx, withdrawal_id=withdrawal_id)
+    row = await PaymentService(db).cancel_pending_withdrawal(ctx=ctx, withdrawal_id=withdrawal_id)
     return WithdrawalOut.model_validate(row)
 
 

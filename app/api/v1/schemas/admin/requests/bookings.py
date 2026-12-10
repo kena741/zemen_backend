@@ -56,6 +56,7 @@ class VerifyBookingPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     booking_id: UUID = Field(alias="bookingId")
+    tx_ref: str | None = Field(default=None, alias="txRef")
 
 
 class BookingPaymentWebhookRequest(BaseModel):
@@ -81,3 +82,4 @@ class SettleBookingPaymentRequest(BaseModel):
     commission_amount: float | None = Field(default=None, alias="commissionAmount")
     complete_job: bool = Field(default=False, alias="completeJob")
     replace_existing_payout: bool = Field(default=False, alias="replaceExistingPayout")
+    payment_method: str = Field(default="telebirr", alias="paymentMethod")

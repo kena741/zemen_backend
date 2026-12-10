@@ -183,9 +183,10 @@ async def bid_on_job(
 )
 async def mark_job_paid(
     job_id: str,
+    ctx: RequireCustomer,
     service: Annotated[JobRequestService, Depends(get_job_request_service)],
 ) -> dict[str, Any]:
-    await service.mark_as_paid(job_id)
+    await service.mark_as_paid(job_id, customer_id=ctx.customer_id)
     return {"status": "ok", "job_id": job_id, "is_paid": True}
 
 

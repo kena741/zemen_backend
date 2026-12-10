@@ -45,6 +45,16 @@ class AdminPushNotifyRequest(BaseModel):
     document_name: str | None = Field(default=None, alias="documentName")
 
 
+class AdminBroadcastRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: str
+    body: str
+    route: str | None = None
+    channel: Literal["push", "sms", "both"] = "push"
+    active_only: bool = Field(default=True, alias="activeOnly")
+
+
 def _customer_service(db: AsyncSession) -> CustomerAdminService:
     audit = AdminAuditService(ActivityLogRepository(db))
     return CustomerAdminService(
@@ -152,3 +162,94 @@ async def admin_push_notify(
         else:
             result["sms"] = {"sent": False, "error": "no phone"}
     return result
+
+
+async def _broadcast(
+    *,
+    audience: Literal["provider", "customer"],
+    body: AdminBroadcastRequest,
+    ctx: AdminContext,
+    db: AsyncSession,
+) -> dict[str, Any]:
+    title = body.title.strip()
+    text = body.body.strip()
+    if not title or not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="title and body are required")
+
+    if audience == "provider":
+        recipients = await _provider_service(db).list_providers(include_archived=False)
+        if body.active_only:
+            recipients = [r for r in recipients if r.active and not r.archived_at]
+    else:
+        recipients = await _customer_service(db).list_customers(include_archived=False)
+        if body.active_only:
+            recipients = [r for r in recipients if getattr(r, "active", True)]
+
+    attempted = 0
+    sent = 0
+    skipped = 0
+    failed = 0
+    for row in recipients:
+        attempted += 1
+        try:
+            req = AdminPushNotifyRequest(
+                audience=audience,
+                provider_id=row.id if audience == "provider" else None,
+                customer_id=row.id if audience == "customer" else None,
+                title=title,
+                body=text,
+                route=body.route,
+                channel=body.channel,
+                event="custom",
+            )
+            result = await admin_push_notify(req, ctx, db)
+            push_ok = not body.channel or body.channel in ("push", "both")
+            sms_ok = body.channel in ("sms", "both")
+            push_res = result.get("push") if isinstance(result, dict) else None
+            sms_res = result.get("sms") if isinstance(result, dict) else None
+            did_send = False
+            if push_ok and isinstance(push_res, dict) and push_res.get("ok") is not False:
+                did_send = True
+            if sms_ok and isinstance(sms_res, dict) and sms_res.get("sent"):
+                did_send = True
+            if did_send:
+                sent += 1
+            else:
+                skipped += 1
+        except Exception:
+            failed += 1
+
+    return {
+        "ok": True,
+        "channel": body.channel,
+        "attempted": attempted,
+        "sent": sent,
+        "skipped": skipped,
+        "failed": failed,
+    }
+
+
+@router.post(
+    "/push/providers/broadcast",
+    operation_id="admin_push_providers_broadcast",
+    summary="Broadcast push/SMS to providers",
+)
+async def broadcast_providers(
+    body: AdminBroadcastRequest,
+    ctx: CanWritePush,
+    db: Db,
+) -> dict[str, Any]:
+    return await _broadcast(audience="provider", body=body, ctx=ctx, db=db)
+
+
+@router.post(
+    "/push/customers/broadcast",
+    operation_id="admin_push_customers_broadcast",
+    summary="Broadcast push/SMS to customers",
+)
+async def broadcast_customers(
+    body: AdminBroadcastRequest,
+    ctx: CanWritePush,
+    db: Db,
+) -> dict[str, Any]:
+    return await _broadcast(audience="customer", body=body, ctx=ctx, db=db)

@@ -35,6 +35,10 @@ class BookingDetailResponseItem(BaseModel):
     booking_address: dict[str, Any] | None = Field(default=None, serialization_alias="bookingAddress")
     admin_commission: float | None = Field(default=None, serialization_alias="adminCommission")
     admin_note: str | None = Field(default=None, serialization_alias="adminNote")
+    clearance_meta: dict[str, Any] | None = Field(default=None, serialization_alias="clearanceMeta")
+    current_period_start: datetime | None = Field(default=None, serialization_alias="currentPeriodStart")
+    current_period_end: datetime | None = Field(default=None, serialization_alias="currentPeriodEnd")
+    cycle_reminder_log: dict[str, Any] | None = Field(default=None, serialization_alias="cycleReminderLog")
     is_archived: bool = Field(serialization_alias="isArchived")
     created_at: datetime = Field(serialization_alias="createdAt")
 

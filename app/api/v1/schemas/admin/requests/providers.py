@@ -36,6 +36,7 @@ class UpdateProviderProfileRequest(BaseModel):
     company_name: str | None = Field(default=None, alias="companyName")
     country_code: str | None = Field(default=None, alias="countryCode")
     admin_note: str | None = None
+    referred_by: UUID | None = None
 
 
 class ArchiveProviderRequest(BaseModel):
@@ -90,6 +91,12 @@ class UpdateHireNoteRequest(BaseModel):
 
     booking_id: UUID
     admin_note: str | None = None
+    admin_commission: float | None = Field(default=None, alias="adminCommission")
+    clearance_meta: dict[str, Any] | None = Field(default=None, alias="clearanceMeta")
+    customer_id: UUID | None = None
+    provider_id: UUID | None = None
+    handyman_id: UUID | None = None
+    provider_myself: bool | None = Field(default=None, alias="providerMySelf")
 
 
 class SendDocumentDeliveryRequest(BaseModel):

@@ -57,6 +57,12 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             booking_address=entity.booking_address,
             admin_commission=float(entity.admin_commission) if entity.admin_commission is not None else None,
             admin_note=entity.admin_note,
+            clearance_meta=entity.clearance_meta if isinstance(entity.clearance_meta, dict) else None,
+            current_period_start=entity.current_period_start,
+            current_period_end=entity.current_period_end,
+            cycle_reminder_log=entity.cycle_reminder_log
+            if isinstance(entity.cycle_reminder_log, dict)
+            else None,
             is_archived=entity.is_archived,
             created_at=entity.created_at,
         )

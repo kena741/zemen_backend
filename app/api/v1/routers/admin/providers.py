@@ -405,7 +405,7 @@ async def log_past_hire(
 @router.patch(
     "/providers/{provider_id}/bookings",
     operation_id="admin_providers_update_hire_note",
-    summary="Update hire follow-up note",
+    summary="Update hire follow-up note, clearance, commission, or peer",
 )
 async def update_hire_note(
     provider_id: UUID,
@@ -413,6 +413,46 @@ async def update_hire_note(
     ctx: CanWriteBookings,
     db: Db,
 ) -> dict[str, Any]:
+    dumped = body.model_dump(exclude_unset=True, by_alias=False)
+    ops_keys = {
+        "clearance_meta",
+        "admin_commission",
+        "customer_id",
+        "provider_id",
+        "handyman_id",
+        "provider_myself",
+    }
+    if ops_keys.intersection(dumped.keys()):
+        from app.core.services.admin.booking_ops_service import BookingOpsAdminService
+        from app.persistence.repositories.app_settings_repo import AppSettingsRepository
+        from app.persistence.repositories.customer_repo import CustomerRepository
+        from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
+        from app.persistence.repositories.provider_repo import ProviderRepository
+        from app.core.services.admin.audit_service import AdminAuditService
+        from app.persistence.repositories.activity_log_repo import ActivityLogRepository
+
+        ops = BookingOpsAdminService(
+            db=db,
+            audit_service=AdminAuditService(ActivityLogRepository(db)),
+            provider_repo=ProviderRepository(db),
+            customer_repo=CustomerRepository(db),
+            company_repo=ProviderCompanyRepository(db),
+            settings_repo=AppSettingsRepository(db),
+        )
+        data = await ops.patch_booking(
+            body.booking_id,
+            provider_scope=provider_id,
+            clearance_meta=dumped["clearance_meta"] if "clearance_meta" in dumped else ...,
+            admin_commission=dumped.get("admin_commission"),
+            admin_note=dumped.get("admin_note"),
+            provider_id=dumped.get("provider_id"),
+            customer_id=dumped.get("customer_id"),
+            handyman_id=dumped["handyman_id"] if "handyman_id" in dumped else ...,
+            provider_myself=dumped.get("provider_myself"),
+            ctx=ctx,
+        )
+        return {"data": data}
+
     _, hire_service, _, _ = _get_services(db)
     res = await hire_service.update_hire_followup_note(
         provider_id=provider_id,

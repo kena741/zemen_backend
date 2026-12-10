@@ -11,7 +11,12 @@ from app.persistence.sqlalchemy.models.document import (
     SubCategoryDocument,
     VerifyDocument,
 )
-from app.persistence.sqlalchemy.models.booking import BookedService, JobRequest, ServiceOffer
+from app.persistence.sqlalchemy.models.booking import (
+    BookedService,
+    BookingDocument,
+    JobRequest,
+    ServiceOffer,
+)
 from app.persistence.sqlalchemy.models.catalog import (
     Category,
     CustomerServiceDetail,
@@ -85,6 +90,7 @@ __all__ = [
     "BlogLike",
     "BlogPost",
     "BookedService",
+    "BookingDocument",
     "Category",
     "ChatInbox",
     "ChatMessage",

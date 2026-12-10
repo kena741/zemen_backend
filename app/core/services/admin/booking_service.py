@@ -215,6 +215,7 @@ class BookingAdminService:
         new_status: str,
         apply_commission: bool = True,
         commission_percent: float | None = 10.0,
+        commission_amount: float | None = None,
         notify_provider: bool = True,
         notify_customer: bool = True,
         ctx: AdminContext | None = None,
@@ -229,8 +230,15 @@ class BookingAdminService:
         admin_comm: float | None = None
 
         if new_status == "completed":
-            comm_rate = min(100.0, max(0.0, commission_percent if commission_percent is not None else 10.0))
-            admin_comm = round(booking.total_amount * (comm_rate / 100.0), 2) if apply_commission else 0.0
+            if not apply_commission:
+                admin_comm = 0.0
+            elif commission_amount is not None:
+                admin_comm = round(max(0.0, float(commission_amount)), 2)
+            else:
+                comm_rate = min(
+                    100.0, max(0.0, commission_percent if commission_percent is not None else 10.0)
+                )
+                admin_comm = round(booking.total_amount * (comm_rate / 100.0), 2)
             payout = round(booking.total_amount - admin_comm, 2)
             provider_payout = payout
 

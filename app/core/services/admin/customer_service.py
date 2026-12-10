@@ -314,6 +314,11 @@ class CustomerAdminService:
                 customer_name=customer.full_name,
                 note=e.description,
                 follow_up=e.admin_note,
+                admin_commission=float(e.admin_commission) if e.admin_commission is not None else None,
+                clearance_meta=e.clearance_meta if isinstance(e.clearance_meta, dict) else None,
+                current_period_start=e.current_period_start,
+                current_period_end=e.current_period_end,
+                provider_id=e.provider_id,
             )
             for e in entities
         ]

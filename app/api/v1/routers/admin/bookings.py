@@ -22,9 +22,12 @@ BookingStatus = Literal[
 ]
 
 from app.api.v1.schemas.admin.requests.bookings import (
+    BookingDocumentUpsertRequest,
     BookingPaymentWebhookRequest,
     CreateBookingRequest,
+    CycleReminderSendRequest,
     InitiateBookingPaymentRequest,
+    PatchBookingOpsRequest,
     RecollectBookingPaymentRequest,
     SettleBookingPaymentRequest,
     UpdateBookingNoteRequest,
@@ -44,10 +47,13 @@ from app.api.v1.schemas.admin.responses.bookings import (
 from app.core.security.admin_deps import AdminContext, require_admin_permission
 from app.core.services import chapa_client
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.services.admin.booking_ops_service import BookingOpsAdminService
 from app.core.services.admin.booking_service import BookingAdminService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
+from app.persistence.repositories.app_settings_repo import AppSettingsRepository
 from app.persistence.repositories.booking_admin_repo import BookingAdminRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.sqlalchemy.deps import get_db
@@ -72,6 +78,18 @@ def _get_booking_service(db: AsyncSession) -> BookingAdminService:
         customer_repo=cust_repo,
         service_repo=srv_repo,
         audit_service=audit_service,
+    )
+
+
+def _get_booking_ops(db: AsyncSession) -> BookingOpsAdminService:
+    audit = AdminAuditService(ActivityLogRepository(db))
+    return BookingOpsAdminService(
+        db=db,
+        audit_service=audit,
+        provider_repo=ProviderRepository(db),
+        customer_repo=CustomerRepository(db),
+        company_repo=ProviderCompanyRepository(db),
+        settings_repo=AppSettingsRepository(db),
     )
 
 
@@ -155,6 +173,22 @@ async def create_booking(
 
 
 @router.get(
+    "/bookings/cycle-reminders",
+    operation_id="admin_bookings_cycle_reminders",
+    summary="List payment-due and cycle-end reminders",
+)
+async def list_cycle_reminders(
+    _: CanReadBookings,
+    db: Db,
+    provider_id: UUID | None = Query(default=None, alias="providerId"),
+    customer_id: UUID | None = Query(default=None, alias="customerId"),
+) -> dict[str, Any]:
+    ops = _get_booking_ops(db)
+    rows = await ops.list_cycle_reminders(provider_id=provider_id, customer_id=customer_id)
+    return {"data": rows}
+
+
+@router.get(
     "/bookings/{booking_id}",
     response_model=BookingSingleResponse,
     operation_id="admin_bookings_get_by_id",
@@ -168,6 +202,128 @@ async def get_booking(
     service = _get_booking_service(db)
     booking = await service.get_booking(booking_id)
     return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(booking))
+
+
+@router.patch(
+    "/bookings/{booking_id}",
+    operation_id="admin_bookings_patch_ops",
+    summary="Patch booking clearance, commission, or parties",
+)
+async def patch_booking_ops(
+    booking_id: UUID,
+    body: PatchBookingOpsRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    ops = _get_booking_ops(db)
+    dumped = body.model_dump(exclude_unset=True, by_alias=False)
+    data = await ops.patch_booking(
+        booking_id,
+        clearance_meta=dumped["clearance_meta"] if "clearance_meta" in dumped else ...,
+        admin_commission=dumped.get("admin_commission"),
+        admin_note=dumped.get("admin_note"),
+        provider_id=dumped.get("provider_id"),
+        customer_id=dumped.get("customer_id"),
+        handyman_id=dumped["handyman_id"] if "handyman_id" in dumped else ...,
+        provider_myself=dumped.get("provider_myself"),
+        ctx=ctx,
+    )
+    return {"data": data}
+
+
+@router.post(
+    "/bookings/{booking_id}/cycle-reminders/send",
+    operation_id="admin_bookings_cycle_reminders_send",
+    summary="Manually send a cycle or payment reminder",
+)
+async def send_cycle_reminder(
+    booking_id: UUID,
+    body: CycleReminderSendRequest,
+    ctx: Annotated[AdminContext, Depends(require_admin_permission("notifications:write"))],
+    db: Db,
+) -> dict[str, Any]:
+    from app.api.v1.routers.admin.push import admin_push_notify, AdminPushNotifyRequest
+
+    ops = _get_booking_ops(db)
+
+    async def notify_fn(**kwargs: Any) -> Any:
+        req = AdminPushNotifyRequest(
+            audience=kwargs["audience"],
+            provider_id=kwargs.get("provider_id"),
+            customer_id=kwargs.get("customer_id"),
+            title=kwargs["title"],
+            body=kwargs["body"],
+            channel=kwargs.get("channel"),
+            route=kwargs.get("route"),
+            event="custom",
+        )
+        return await admin_push_notify(req, ctx, db)
+
+    return await ops.send_cycle_reminder(
+        booking_id,
+        kind=body.kind,
+        channel=body.channel,
+        offset_days=body.offset_days,
+        due_at=body.due_at,
+        amount=body.amount,
+        label=body.label,
+        audience=body.audience,
+        notify_fn=notify_fn,
+        ctx=ctx,
+    )
+
+
+@router.get(
+    "/bookings/{booking_id}/documents",
+    operation_id="admin_bookings_list_documents",
+    summary="List booking compliance documents",
+)
+async def list_booking_documents(
+    booking_id: UUID,
+    _: CanReadBookings,
+    db: Db,
+) -> dict[str, Any]:
+    return await _get_booking_ops(db).list_documents(booking_id)
+
+
+@router.post(
+    "/bookings/{booking_id}/documents",
+    operation_id="admin_bookings_upsert_document",
+    summary="Upsert a booking compliance document",
+)
+async def upsert_booking_document(
+    booking_id: UUID,
+    body: BookingDocumentUpsertRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    ops = _get_booking_ops(db)
+    data = await ops.upsert_document(
+        booking_id,
+        doc_type=body.doc_type,
+        storage_url=body.storage_url,
+        file_name=body.file_name,
+        uploaded_by=ctx.admin_id,
+        ctx=ctx,
+    )
+    return {"data": data}
+
+
+@router.delete(
+    "/bookings/{booking_id}/documents",
+    operation_id="admin_bookings_delete_document",
+    summary="Delete a booking compliance document",
+)
+async def delete_booking_document(
+    booking_id: UUID,
+    ctx: CanWriteBookings,
+    db: Db,
+    doc_id: UUID | None = Query(default=None, alias="docId"),
+    doc_type: str | None = Query(default=None, alias="docType"),
+) -> dict[str, Any]:
+    return await _get_booking_ops(db).delete_document(
+        booking_id, doc_id=doc_id, doc_type=doc_type, ctx=ctx
+    )
 
 
 @router.patch(
@@ -188,6 +344,7 @@ async def update_booking_status(
         new_status=body.status,
         apply_commission=body.apply_commission,
         commission_percent=body.commission_percent,
+        commission_amount=body.commission_amount,
         notify_provider=body.notify_provider,
         notify_customer=body.notify_customer,
         ctx=ctx,

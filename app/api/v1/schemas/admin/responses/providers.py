@@ -47,6 +47,7 @@ class ProviderItemResponse(BaseModel):
     company_rejection_reason: str | None = Field(default=None, serialization_alias="companyRejectionReason")
     service_tier_tx_ref: str | None = Field(default=None, serialization_alias="serviceTierTxRef")
     admin_note: str | None = Field(default=None, serialization_alias="adminNote")
+    referred_by: UUID | None = Field(default=None, serialization_alias="referred_by")
     created_at: datetime | None = Field(default=None, serialization_alias="createdAt")
     updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
     archived_at: datetime | None = Field(default=None, serialization_alias="archivedAt")
@@ -149,6 +150,11 @@ class ProviderBookingHistoryItemResponse(BaseModel):
     is_past_hire: bool = Field(default=False, serialization_alias="isPastHire")
     note: str | None = None
     follow_up: str | None = Field(default=None, serialization_alias="followUp")
+    admin_commission: float | None = Field(default=None, serialization_alias="adminCommission")
+    clearance_meta: dict[str, Any] | None = Field(default=None, serialization_alias="clearanceMeta")
+    current_period_start: datetime | None = Field(default=None, serialization_alias="currentPeriodStart")
+    current_period_end: datetime | None = Field(default=None, serialization_alias="currentPeriodEnd")
+    provider_id: UUID | None = Field(default=None, serialization_alias="provider_id")
 
 
 class ServiceHistoryStatsResponse(BaseModel):

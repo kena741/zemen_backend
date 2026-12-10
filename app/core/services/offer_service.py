@@ -13,7 +13,7 @@ from app.persistence.sqlalchemy.models import Service, ServiceOffer
 async def list_offers_for_customer(db: AsyncSession, customer_id: UUID, *, limit: int = 50, offset: int = 0):
     stmt = (
         select(ServiceOffer)
-        .where(ServiceOffer.customer_id == str(customer_id))
+        .where(ServiceOffer.customer_id == customer_id)
         .order_by(ServiceOffer.created_at.desc())
         .limit(min(limit, 100))
         .offset(max(offset, 0))
@@ -24,7 +24,7 @@ async def list_offers_for_customer(db: AsyncSession, customer_id: UUID, *, limit
 async def list_offers_for_provider(db: AsyncSession, provider_id: UUID, *, limit: int = 50, offset: int = 0):
     stmt = (
         select(ServiceOffer)
-        .where(ServiceOffer.provider_id == str(provider_id))
+        .where(ServiceOffer.provider_id == provider_id)
         .order_by(ServiceOffer.created_at.desc())
         .limit(min(limit, 100))
         .offset(max(offset, 0))
@@ -42,14 +42,14 @@ def _is_customer(offer: ServiceOffer, customer_id: UUID | None, user_id: UUID) -
     keys = {str(user_id)}
     if customer_id is not None:
         keys.add(str(customer_id))
-    return offer.customer_id in keys
+    return str(offer.customer_id) in keys
 
 
 def _is_provider(offer: ServiceOffer, provider_id: UUID | None, user_id: UUID) -> bool:
     keys = {str(user_id)}
     if provider_id is not None:
         keys.add(str(provider_id))
-    return offer.provider_id in keys
+    return str(offer.provider_id) in keys
 
 
 async def create_offer(
@@ -69,14 +69,18 @@ async def create_offer(
     if service is None or not service.allows_custom_offer:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Service does not accept custom prices")
     requested_provider = data.get("provider_id")
-    provider_id = str(requested_provider or service.provider_id)
-    if provider_id != str(service.provider_id):
+    provider_uuid = (
+        requested_provider
+        if isinstance(requested_provider, UUID)
+        else (UUID(str(requested_provider)) if requested_provider else service.provider_id)
+    )
+    if provider_uuid != service.provider_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provider does not own this service")
     existing = (
         await db.execute(
             select(ServiceOffer.id).where(
-                ServiceOffer.customer_id.in_([str(customer_id), str(user_id)]),
-                ServiceOffer.service_id == service_id,
+                ServiceOffer.customer_id.in_([customer_id, user_id]),
+                ServiceOffer.service_id == service_uuid,
                 ServiceOffer.status == "pending",
             )
         )
@@ -86,9 +90,9 @@ async def create_offer(
     now = datetime.now(UTC)
     row = ServiceOffer(
         id=uuid4(),
-        service_id=service_id,
-        customer_id=str(customer_id),
-        provider_id=provider_id,
+        service_id=service_uuid,
+        customer_id=customer_id,
+        provider_id=provider_uuid,
         offered_price=offered,
         message=data.get("message"),
         status="pending",
@@ -142,10 +146,10 @@ async def attach_booking(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Offer not found")
     if (offer.status or "").lower() != "accepted":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Offer is not accepted")
-    current = (offer.booking_id or "").strip()
-    if current and current != booking_id:
+    current = str(offer.booking_id or "").strip()
+    if current and current != str(booking_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Offer already has a booking")
-    offer.booking_id = booking_id
+    offer.booking_id = booking_id if isinstance(booking_id, UUID) else UUID(str(booking_id))
     offer.updated_at = datetime.now(UTC)
     await db.flush()
     await db.refresh(offer)

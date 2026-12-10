@@ -7,7 +7,7 @@ from app.api.v1.routers import (
     catalog,
     chats,
     config,
-    customers,
+    customer,
     documents,
     handymen,
     jobs,
@@ -29,7 +29,7 @@ api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(auth.router)
 api_v1_router.include_router(catalog.router)
 api_v1_router.include_router(config.router)
-api_v1_router.include_router(customers.router)
+api_v1_router.include_router(customer.router)
 api_v1_router.include_router(provider.router)
 api_v1_router.include_router(providers.router)
 api_v1_router.include_router(handymen.router)

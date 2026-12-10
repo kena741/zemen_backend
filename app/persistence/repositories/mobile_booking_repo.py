@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.booking import BookedService
+from app.persistence.sqlalchemy.models.booking import BookedService, ServiceOffer
 from app.persistence.sqlalchemy.models.finance import Payment, WalletTransaction
 from app.persistence.sqlalchemy.models.identity import Customer, Handyman, Provider
 
@@ -224,6 +224,8 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         self,
         customer_id: UUID,
         status: str | None = None,
+        is_upcoming: bool = False,
+        is_completed: bool = False,
         include_archived: bool = False,
         limit: int = 50,
         offset: int = 0,
@@ -236,7 +238,11 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         )
         if not include_archived:
             stmt = stmt.where(BookedService.is_archived.is_(False))
-        if status:
+        if is_upcoming:
+            stmt = stmt.where(BookedService.status.in_(["pending", "accepted", "on_going", "hold"]))
+        elif is_completed:
+            stmt = stmt.where(BookedService.status == "completed")
+        elif status:
             stmt = stmt.where(BookedService.status == status)
 
         stmt = stmt.order_by(BookedService.created_at.desc()).limit(limit).offset(offset)
@@ -293,6 +299,39 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         res = await self.session.execute(stmt)
         await self.session.commit()
         return bool(res.rowcount and res.rowcount > 0)
+
+    async def cancel_pending_offers(
+        self,
+        booking_id: UUID,
+        customer_id: UUID | None = None,
+        service_id: UUID | None = None,
+    ) -> int:
+        pending = (
+            await self.session.execute(
+                select(ServiceOffer).where(
+                    ServiceOffer.booking_id == booking_id,
+                    ServiceOffer.status == "pending",
+                )
+            )
+        ).scalars().all()
+        if not pending and customer_id is not None and service_id is not None:
+            pending = (
+                await self.session.execute(
+                    select(ServiceOffer).where(
+                        ServiceOffer.customer_id == customer_id,
+                        ServiceOffer.service_id == service_id,
+                        ServiceOffer.status == "pending",
+                    )
+                )
+            ).scalars().all()
+        if not pending:
+            return 0
+        now = datetime.now(timezone.utc)
+        for offer in pending:
+            offer.status = "cancelled"
+            offer.updated_at = now
+        await self.session.commit()
+        return len(pending)
 
     async def update_booking_fields(self, booking_id: UUID, fields: dict[str, Any]) -> BookingDomain | None:
         stmt = select(BookedService).where(BookedService.id == booking_id)

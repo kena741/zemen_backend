@@ -101,15 +101,6 @@ class CustomerRepository(BaseRepository[Customer, CustomerDomain]):
         await self.session.flush()
         return self.to_domain(entity)
 
-    async def update_fcm_token(self, customer_id: UUID, fcm_token: str) -> None:
-        stmt = (
-            update(self.model)
-            .where(self.model.id == customer_id)
-            .values(fcm_token=fcm_token, updated_at=datetime.now(timezone.utc))
-        )
-        await self.session.execute(stmt)
-        await self.session.flush()
-
     async def update_customer(self, customer_id: UUID, values: dict[str, Any]) -> CustomerDomain | None:
         clean = {k: v for k, v in values.items() if hasattr(self.model, k) and v is not None}
         if "phone" in clean:

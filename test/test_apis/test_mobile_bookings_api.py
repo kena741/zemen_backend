@@ -9,10 +9,10 @@ from uuid import uuid4
 import pytest
 
 from app.api.v1.routers.bookings import (
-    get_booking_lifecycle_service,
     get_mobile_booking_service,
     get_recurring_booking_service,
 )
+from app.api.v1.routers.customer.deps import get_customer_bookings_service
 from app.api.v1.routers.provider.deps import get_provider_bookings_service
 from app.core.security.deps import AuthContext
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
@@ -38,7 +38,7 @@ def test_customer_list_bookings(api_client, mock_booking_service):
     cust_id = uuid4()
     prov_id = uuid4()
 
-    mock_booking_service.list_customer_bookings.return_value = [
+    mock_booking_service.list_bookings.return_value = [
         BookingDomain(
             id=uuid4(),
             provider_id=prov_id,
@@ -56,13 +56,41 @@ def test_customer_list_bookings(api_client, mock_booking_service):
         customer_id=cust_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_mobile_booking_service] = lambda: mock_booking_service
+    client.app.dependency_overrides[get_customer_bookings_service] = lambda: mock_booking_service
 
-    res = client.get("/api/v1/bookings")
+    res = client.get("/api/v1/customers/me/bookings")
     assert res.status_code == 200
     data = res.json()
     assert len(data["items"]) == 1
     assert data["items"][0]["serviceName"] == "AC Repair"
+
+
+def test_customer_create_booking_rejects_tampered_fields(api_client, mock_booking_service):
+    user_id = uuid4()
+    cust_id = uuid4()
+
+    ctx = AuthContext(
+        user_id=user_id,
+        email="customer@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    client = api_client(auth_context=ctx)
+    client.app.dependency_overrides[get_customer_bookings_service] = lambda: mock_booking_service
+
+    # Attempting to tamper with price/totalAmount/status/paymentCompleted must be rejected with 422
+    tampered_payload = {
+        "serviceId": str(uuid4()),
+        "bookingDate": datetime.now(timezone.utc).isoformat(),
+        "bookingAddress": {"address": "Bole, Addis Ababa"},
+        "price": 1.0,
+        "totalAmount": 1.0,
+        "status": "completed",
+        "paymentCompleted": True,
+    }
+    res = client.post("/api/v1/customers/me/bookings", json=tampered_payload)
+    assert res.status_code == 422
+    mock_booking_service.create_booking.assert_not_called()
 
 
 def test_set_order_dual_casing(api_client, mock_booking_service):
@@ -276,12 +304,12 @@ def test_provider_accept_and_decline_booking(api_client, mock_lifecycle_service)
     assert res_dec.json()["status"] == "declined"
 
 
-def test_customer_cancel_booking(api_client, mock_lifecycle_service):
+def test_customer_cancel_booking(api_client, mock_booking_service):
     user_id = uuid4()
     cust_id = uuid4()
     booking_id = uuid4()
 
-    mock_lifecycle_service.transition_status.return_value = BookingDomain(
+    mock_booking_service.cancel_booking.return_value = BookingDomain(
         id=booking_id,
         provider_id=uuid4(),
         customer_id=cust_id,
@@ -296,12 +324,12 @@ def test_customer_cancel_booking(api_client, mock_lifecycle_service):
         customer_id=cust_id,
     )
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_booking_lifecycle_service] = (
-        lambda: mock_lifecycle_service
+    client.app.dependency_overrides[get_customer_bookings_service] = (
+        lambda: mock_booking_service
     )
 
     res = client.post(
-        f"/api/v1/bookings/{booking_id}/cancel",
+        f"/api/v1/customers/me/bookings/{booking_id}/cancel",
         json={"reason": "Plans changed"},
     )
     assert res.status_code == 200

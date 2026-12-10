@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, SmallInteger, Text, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, SmallInteger, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,12 +44,20 @@ class Notification(Base):
     __tablename__ = "notification"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    booking_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    booking_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("booked_service.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    customer_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    customer_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    handyman_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    handyman_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("handyman.id", ondelete="SET NULL"), nullable=True
+    )
+    provider_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     sender_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     type: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -64,11 +72,17 @@ class ReviewCustomer(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     comment: Mapped[str] = mapped_column(Text, nullable=False)
-    customer_id: Mapped[UUID | None] = mapped_column("customerId", Uuid(as_uuid=True), nullable=True)
+    customer_id: Mapped[UUID | None] = mapped_column(
+        "customerId", Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rating: Mapped[str | None] = mapped_column(Text, nullable=True)
-    service_id: Mapped[UUID | None] = mapped_column("serviceId", Uuid(as_uuid=True), nullable=True, index=True)
-    booking_id: Mapped[UUID | None] = mapped_column("bookingId", Uuid(as_uuid=True), nullable=True)
+    service_id: Mapped[UUID | None] = mapped_column(
+        "serviceId", Uuid(as_uuid=True), ForeignKey("service.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    booking_id: Mapped[UUID | None] = mapped_column(
+        "bookingId", Uuid(as_uuid=True), ForeignKey("booked_service.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
 
 class Notifications(Base):
@@ -77,17 +91,25 @@ class Notifications(Base):
     __tablename__ = "notifications"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     is_read: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     request_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     booking_id: Mapped[str | None] = mapped_column("bookingId", Text, nullable=True)
-    customer_id: Mapped[UUID | None] = mapped_column("customerId", Uuid(as_uuid=True), nullable=True)
+    customer_id: Mapped[UUID | None] = mapped_column(
+        "customerId", Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    handyman_id: Mapped[UUID | None] = mapped_column("handymanId", Uuid(as_uuid=True), nullable=True)
-    provider_id: Mapped[UUID | None] = mapped_column("providerId", Uuid(as_uuid=True), nullable=True)
+    handyman_id: Mapped[UUID | None] = mapped_column(
+        "handymanId", Uuid(as_uuid=True), ForeignKey("handyman.id", ondelete="SET NULL"), nullable=True
+    )
+    provider_id: Mapped[UUID | None] = mapped_column(
+        "providerId", Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="CASCADE"), nullable=True
+    )
     sender_id: Mapped[UUID | None] = mapped_column("senderId", Uuid(as_uuid=True), nullable=True)
     type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -114,7 +136,9 @@ class Feedback(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     user_email: Mapped[str | None] = mapped_column(Text, nullable=True)
     rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     type: Mapped[str] = mapped_column(FEEDBACK_TYPE, nullable=False)

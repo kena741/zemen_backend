@@ -1578,7 +1578,7 @@
     },
     "booking_id": {
       "null": true,
-      "udt": "text"
+      "udt": "uuid"
     },
     "created_at": {
       "null": false,
@@ -1586,7 +1586,7 @@
     },
     "customer_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "expires_at": {
       "null": true,
@@ -1606,7 +1606,7 @@
     },
     "provider_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "service_description": {
       "null": true,
@@ -1614,7 +1614,7 @@
     },
     "service_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "status": {
       "null": false,

@@ -115,6 +115,12 @@ async def verify_and_apply(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Paid amount is less than booking total")
         if existing_pay is not None and existing_pay.booking_id != booking.id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="tx_ref already used")
+        resolved_customer_id = booking.customer_id or ctx.customer_id
+        if existing_pay is None and resolved_customer_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Customer not resolved for booking payment",
+            )
         booking.payment_completed = True
         booking.payment_status = "payment_completed"
         booking.payment_type = booking.payment_type or "chapa"
@@ -124,7 +130,7 @@ async def verify_and_apply(
                 Payment(
                     id=uuid4(),
                     booking_id=booking.id,
-                    customer_id=booking.customer_id or ctx.customer_id or ctx.user_id,
+                    customer_id=resolved_customer_id,
                     amount=chapa.amount,
                     currency=chapa.currency,
                     status="payment_completed",
@@ -391,9 +397,16 @@ async def pay_booking_with_wallet(
         }
 
     amount = commission.booking_gross(booking)
-    if remaining_balance and full_obligation is not None and full_obligation > 0:
-        paid = ledger.parse_money(booking.total_amount)
-        amount = max(full_obligation - paid, Decimal("0"))
+    if remaining_balance:
+        obligation = full_obligation
+        if obligation is None and isinstance(booking.service_details, dict):
+            raw_full = booking.service_details.get("fullTotalAmount")
+            if raw_full is not None:
+                obligation = ledger.parse_money(raw_full)
+        if obligation is not None and obligation > 0:
+            paid = ledger.parse_money(booking.total_amount)
+            amount = max(obligation - paid, Decimal("0"))
+            full_obligation = obligation
     if extra_payment:
         extra = ledger.parse_money(booking.extra_charge_amount)
         if extra > 0:
@@ -406,6 +419,12 @@ async def pay_booking_with_wallet(
             detail="Wallet amount insufficient.",
         )
 
+    wallet_note = SERVICE_FEE_NOTE
+    if remaining_balance:
+        wallet_note = "Remaining balance paid via wallet"
+    elif extra_payment:
+        wallet_note = "Extra charge paid via wallet"
+
     created = False
     if amount > 0:
         _row, created = await ledger.apply_ledger(
@@ -415,7 +434,7 @@ async def pay_booking_with_wallet(
             user_id=ctx.user_id,
             amount=amount,
             is_credit=False,
-            note=SERVICE_FEE_NOTE,
+            note=wallet_note,
             transaction_id=str(booking.id),
             payment_type="wallet",
         )
@@ -535,7 +554,9 @@ async def finalize_booking_telebirr_payment(
 
     existing_pay = await payment_repo.get_by_provider_ref(tx_ref)
     if existing_pay is None:
-        pay_customer_id = booking.customer_id or ctx.customer_id or ctx.user_id
+        pay_customer_id = booking.customer_id or ctx.customer_id
+        if pay_customer_id is None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Booking has no customer")
         await payment_repo.create_completed(
             booking_id=booking.id,
             customer_id=pay_customer_id,

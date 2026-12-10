@@ -7,7 +7,10 @@ from uuid import uuid4
 
 import pytest
 
-from app.api.v1.routers.customers import get_customer_profile_service
+from app.api.v1.routers.customer.deps import (
+    get_customer_profile_service,
+    get_customer_saved_services_service,
+)
 from app.core.security.deps import AuthContext
 from app.domain.customer import CustomerDomain
 
@@ -69,15 +72,87 @@ def test_update_customer_me(api_client, mock_customer_service):
     assert res.status_code == 200
     mock_customer_service.update_profile.assert_called_once()
 
+    res_blank_fcm = client.patch("/api/v1/customers/me", json={"fcmToken": "   "})
+    assert res_blank_fcm.status_code == 422
 
-def test_check_phone_registered(api_client, mock_customer_service):
-    mock_customer_service.is_phone_registered.return_value = True
+
+def test_lookup_customer_filters(api_client, mock_customer_service):
+    cust_id = uuid4()
+    mock_customer_service.lookup_profile.return_value = CustomerDomain(
+        id=cust_id,
+        first_name="Hana",
+        last_name="Mekonnen",
+        phone="+251911223344",
+        email="hana@example.com",
+    )
 
     client = api_client()
     client.app.dependency_overrides[get_customer_profile_service] = lambda: mock_customer_service
 
-    res = client.get("/api/v1/customers/check-phone?phone=0911223344")
+    res_phone = client.get("/api/v1/customers?phone=0911223344")
+    assert res_phone.status_code == 200
+    assert res_phone.json()["id"] == str(cust_id)
+
+    res_email = client.get("/api/v1/customers?email=hana@example.com")
+    assert res_email.status_code == 200
+
+    res_id = client.get(f"/api/v1/customers?customerId={cust_id}")
+    assert res_id.status_code == 200
+
+
+def test_list_saved_service_details(api_client):
+    user_id = uuid4()
+    cust_id = uuid4()
+    detail_id = uuid4()
+    mock_saved_service = AsyncMock()
+    mock_saved_service.list_for_customer.return_value = [
+        {
+            "id": detail_id,
+            "service_name": "Saved Painting",
+            "description": "Wall painting",
+            "price": 1500.0,
+            "service_image": ["https://example.com/p.jpg"],
+            "category_id": None,
+            "sub_category_id": None,
+            "category_model": {"id": None, "categoryName": None, "image": None, "active": None},
+            "sub_category_model": None,
+        }
+    ]
+
+    ctx = AuthContext(
+        user_id=user_id,
+        email="hana@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    client = api_client(auth_context=ctx)
+    client.app.dependency_overrides[get_customer_saved_services_service] = lambda: mock_saved_service
+
+    res = client.get("/api/v1/customers/me/service-details")
     assert res.status_code == 200
-    data = res.json()
-    assert data["isRegistered"] is True or data["is_registered"] is True
+    body = res.json()
+    assert body["customerId"] == str(cust_id)
+    assert len(body["serviceDetailsList"]) == 1
+    assert body["serviceDetailsList"][0]["serviceName"] == "Saved Painting"
+
+
+def test_delete_saved_service_detail(api_client):
+    user_id = uuid4()
+    cust_id = uuid4()
+    detail_id = uuid4()
+    mock_saved_service = AsyncMock()
+    mock_saved_service.delete_detail.return_value = None
+
+    ctx = AuthContext(
+        user_id=user_id,
+        email="hana@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    client = api_client(auth_context=ctx)
+    client.app.dependency_overrides[get_customer_saved_services_service] = lambda: mock_saved_service
+
+    res = client.delete(f"/api/v1/customers/me/service-details/{detail_id}")
+    assert res.status_code == 204
+    mock_saved_service.delete_detail.assert_awaited_once_with(cust_id, detail_id)
 

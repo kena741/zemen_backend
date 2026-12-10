@@ -2,16 +2,12 @@
 Integration tests: /api/v1/customers endpoints.
 
 Covers:
-  - GET  /api/v1/customers/check-phone
-  - GET  /api/v1/customers/by-phone
-  - GET  /api/v1/customers/by-email
-  - GET  /api/v1/customers/{customer_id}
-  - GET  /api/v1/customers/me
-  - PATCH /api/v1/customers/me
-  - PUT  /api/v1/customers/me/fcm-token
+  - GET    /api/v1/customers (lookup by customerId, phone, email)
+  - GET    /api/v1/customers/me
+  - PATCH  /api/v1/customers/me
   - DELETE /api/v1/customers/me
-  - GET  /api/v1/customers/me/service-details
-  - PUT  /api/v1/customers/me/service-details
+  - GET    /api/v1/customers/me/service-details
+  - PUT    /api/v1/customers/me/service-details
   - DELETE /api/v1/customers/me/service-details/{detail_id}
 """
 
@@ -23,38 +19,17 @@ from httpx import AsyncClient
 
 
 # ---------------------------------------------------------------------------
-# Public lookup endpoints
+# Public filtered lookup endpoint: GET /api/v1/customers
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_check_phone_registered_true(client: AsyncClient, seed_customer):
-    cust, _, _, _ = await seed_customer()
-    phone = cust.phone
-    resp = await client.get("/api/v1/customers/check-phone", params={"phone": phone})
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["isRegistered"] is True
-    assert data["phone"] == phone
-
-
-@pytest.mark.asyncio
-async def test_check_phone_registered_false(client: AsyncClient):
-    unregistered_phone = "+251999999999"
-    resp = await client.get("/api/v1/customers/check-phone", params={"phone": unregistered_phone})
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["isRegistered"] is False
-    assert data["phone"] == unregistered_phone
-
-
-@pytest.mark.asyncio
-async def test_check_phone_missing_param_422(client: AsyncClient):
-    resp = await client.get("/api/v1/customers/check-phone")
+async def test_lookup_customer_missing_params_422(client: AsyncClient):
+    resp = await client.get("/api/v1/customers")
     assert resp.status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_check_phone_short_param_422(client: AsyncClient):
-    resp = await client.get("/api/v1/customers/check-phone", params={"phone": "12"})
+async def test_lookup_customer_short_phone_422(client: AsyncClient):
+    resp = await client.get("/api/v1/customers", params={"phone": "12"})
     assert resp.status_code == 422
 
 
@@ -62,7 +37,7 @@ async def test_check_phone_short_param_422(client: AsyncClient):
 async def test_get_customer_by_phone_200(client: AsyncClient, seed_customer):
     cust, _, _, _ = await seed_customer()
     phone = cust.phone
-    resp = await client.get("/api/v1/customers/by-phone", params={"phone": phone})
+    resp = await client.get("/api/v1/customers", params={"phone": phone})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(cust.id)
@@ -71,7 +46,7 @@ async def test_get_customer_by_phone_200(client: AsyncClient, seed_customer):
 
 @pytest.mark.asyncio
 async def test_get_customer_by_phone_404(client: AsyncClient):
-    resp = await client.get("/api/v1/customers/by-phone", params={"phone": "+251900000000"})
+    resp = await client.get("/api/v1/customers", params={"phone": "+251900000000"})
     assert resp.status_code == 404
 
 
@@ -79,7 +54,7 @@ async def test_get_customer_by_phone_404(client: AsyncClient):
 async def test_get_customer_by_email_200(client: AsyncClient, seed_customer):
     test_email = f"cust_{secrets.token_hex(4)}@example.com"
     cust, _, _, _ = await seed_customer(email=test_email)
-    resp = await client.get("/api/v1/customers/by-email", params={"email": test_email})
+    resp = await client.get("/api/v1/customers", params={"email": test_email})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(cust.id)
@@ -88,7 +63,7 @@ async def test_get_customer_by_email_200(client: AsyncClient, seed_customer):
 
 @pytest.mark.asyncio
 async def test_get_customer_by_email_404(client: AsyncClient):
-    resp = await client.get("/api/v1/customers/by-email", params={"email": "nonexistent@example.com"})
+    resp = await client.get("/api/v1/customers", params={"email": "nonexistent@example.com"})
     assert resp.status_code == 404
 
 
@@ -138,17 +113,17 @@ async def test_update_my_profile_200(customer_client):
 
 @pytest.mark.asyncio
 async def test_update_fcm_token_200(customer_client):
-    client, cust = customer_client
-    resp = await client.put("/api/v1/customers/me/fcm-token", json={"fcmToken": "sample_fcm_token_12345"})
+    client, _ = customer_client
+    resp = await client.patch("/api/v1/customers/me", json={"fcmToken": "sample_fcm_token_12345"})
     assert resp.status_code == 200
     data = resp.json()
     assert data["fcmToken"] == "sample_fcm_token_12345"
 
 
 @pytest.mark.asyncio
-async def test_update_fcm_token_missing_422(customer_client):
+async def test_update_fcm_token_blank_422(customer_client):
     client, _ = customer_client
-    resp = await client.put("/api/v1/customers/me/fcm-token", json={})
+    resp = await client.patch("/api/v1/customers/me", json={"fcmToken": "   "})
     assert resp.status_code == 422
 
 
@@ -163,9 +138,9 @@ async def test_archive_my_profile_200(customer_client):
 
 @pytest.mark.asyncio
 async def test_get_customer_by_id_200(customer_client, seed_customer):
-    client, current_cust = customer_client
+    client, _ = customer_client
     other_cust, _, _, _ = await seed_customer()
-    resp = await client.get(f"/api/v1/customers/{other_cust.id}")
+    resp = await client.get("/api/v1/customers", params={"customerId": str(other_cust.id)})
     assert resp.status_code == 200
     data = resp.json()
     assert data["id"] == str(other_cust.id)
@@ -174,7 +149,7 @@ async def test_get_customer_by_id_200(customer_client, seed_customer):
 @pytest.mark.asyncio
 async def test_get_customer_by_id_404(customer_client):
     client, _ = customer_client
-    resp = await client.get(f"/api/v1/customers/{uuid4()}")
+    resp = await client.get("/api/v1/customers", params={"customerId": str(uuid4())})
     assert resp.status_code == 404
 
 

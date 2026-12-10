@@ -184,6 +184,60 @@ async def test_normalized_tables_match_alembic_schema(test_engine):
     )
 
 
+async def test_customer_foreign_keys_enforced_in_alembic_schema(test_engine):
+    """Verify all Phase 1 customer-related foreign keys exist after alembic upgrade head."""
+    expected_fks = {
+        "fk_customer_user_id",
+        "fk_customers_service_customer_id",
+        "fk_customer_service_details_customer_service_id",
+        "fk_provider_customer_customer_id",
+        "fk_provider_customer_provider_id",
+        "fk_payments_customer_id",
+        "fk_payments_booking_id",
+        "fk_wallet_transaction_customer_id",
+        "fk_wallet_transaction_provider_id",
+        "fk_review_customer_customerId",
+        "fk_review_customer_serviceId",
+        "fk_review_customer_bookingId",
+        "fk_notification_customer_id",
+        "fk_notification_provider_id",
+        "fk_notification_handyman_id",
+        "fk_notification_booking_id",
+        "fk_notifications_user_id",
+        "fk_notifications_customerId",
+        "fk_notifications_providerId",
+        "fk_notifications_handymanId",
+        "fk_job_request_customerId",
+        "fk_job_request_providerId",
+        "fk_job_request_serviceId",
+        "fk_opportunities_customer_id",
+        "fk_opportunities_provider_id",
+        "fk_feedback_user_id",
+        "fk_service_offer_service_id",
+        "fk_service_offer_customer_id",
+        "fk_service_offer_provider_id",
+        "fk_service_offer_booking_id",
+    }
+    async with test_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT conname
+                    FROM pg_constraint
+                    WHERE contype = 'f'
+                      AND conname = ANY(:names)
+                    """
+                ),
+                {"names": sorted(expected_fks)},
+            )
+        ).fetchall()
+
+    found = {row[0] for row in rows}
+    missing = sorted(expected_fks - found)
+    assert missing == [], f"Missing expected customer/offer foreign keys: {missing}"
+
+
 def test_select_compiles_for_every_mapped_table():
     dialect = asyncpg.dialect()
     for mapper in Base.registry.mappers:

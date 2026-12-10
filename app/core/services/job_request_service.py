@@ -86,7 +86,13 @@ class JobRequestService:
             raise EntityNotFoundError("JobRequest", job_id)
         return updated
 
-    async def mark_as_paid(self, job_id: str) -> bool:
+    async def mark_as_paid(self, job_id: str, customer_id: UUID | None = None) -> bool:
+        if customer_id is not None:
+            job = await self.job_repo.get_by_id(job_id)
+            if not job:
+                raise EntityNotFoundError("JobRequest", job_id)
+            if job.customer_id is not None and job.customer_id != customer_id:
+                raise PermissionDeniedError("You do not own this job request.")
         marked = await self.job_repo.mark_as_paid(job_id)
         if not marked:
             raise EntityNotFoundError("JobRequest", job_id)

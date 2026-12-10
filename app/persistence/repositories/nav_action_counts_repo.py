@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, cast, func, or_, select
 
 from app.domain.settings import NavActionCountsDomain
 from app.persistence.sqlalchemy.models.document import VerifyDocument
@@ -38,7 +38,7 @@ class NavActionCountsRepository:
             Service.status.is_(True),
             or_(
                 Service.approved.is_(False),
-                Service.feature_requested_status.ilike("pending"),
+                Service.feature_requested_status == "pending",
             ),
         )
         res_services = await self.session.execute(stmt_services)
@@ -53,7 +53,10 @@ class NavActionCountsRepository:
 
         # 5. Customer Job requests pending
         stmt_job_requests = select(func.count(JobRequest.id)).where(
-            JobRequest.status.in_(["pending", "none", None])
+            or_(
+                cast(JobRequest.status, Text).in_(["pending", "none"]),
+                JobRequest.status.is_(None),
+            )
         )
         res_job_requests = await self.session.execute(stmt_job_requests)
         job_requests_cnt = int(res_job_requests.scalar_one() or 0)

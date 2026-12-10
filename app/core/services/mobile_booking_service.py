@@ -47,7 +47,6 @@ class MobileBookingService:
                     cust_id = cust.id
             if cust_id:
                 data["customer_id"] = cust_id
-                data["customer_user_id"] = actor_user_id
 
         # Resolve provider details if caller is provider
         elif actor_role == "provider" or actor_provider_id:
@@ -58,7 +57,6 @@ class MobileBookingService:
                     prov_id = prov.id
             if prov_id:
                 data["provider_id"] = prov_id
-                data["provider_user_id"] = actor_user_id
 
         if not data.get("provider_id"):
             raise ValidationError("provider_id is required to create a booking.")

@@ -1,4 +1,4 @@
-"""Schemas for Customer profiles, requests, and responses."""
+"""Customer profile schemas."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
 
@@ -49,13 +49,18 @@ class CustomerPatch(MobileApiSchema):
     address: Any | None = None
     slug: str | None = None
 
+    @field_validator("fcm_token")
+    @classmethod
+    def _validate_fcm_token(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("FCM token must not be empty.")
+        return cleaned
+
 
 class CustomerCreate(CustomerPatch):
     first_name: str
     last_name: str
-    phone: str
-
-
-class CheckPhoneRegisteredResponse(MobileApiSchema):
-    is_registered: bool = Field(serialization_alias="isRegistered")
     phone: str

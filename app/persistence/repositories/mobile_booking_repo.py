@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.booking import BookedService
+from app.persistence.sqlalchemy.models.booking import BookedService, ServiceOffer
 from app.persistence.sqlalchemy.models.finance import Payment, WalletTransaction
 from app.persistence.sqlalchemy.models.identity import Customer, Handyman, Provider
 
@@ -92,6 +92,16 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             provider_name=provider_name,
             handyman_name=handyman_name,
         )
+
+    async def get_booking_entity(self, booking_id: UUID) -> BookedService | None:
+        """Fetch raw BookedService ORM row for transactional payment updates."""
+        stmt = select(BookedService).where(BookedService.id == booking_id)
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def flush_changes(self) -> None:
+        """Flush pending booking changes within the current transaction."""
+        await self.session.flush()
 
     async def get_by_id_enriched(self, booking_id: UUID) -> BookingDomain | None:
         stmt = (
@@ -224,6 +234,8 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         self,
         customer_id: UUID,
         status: str | None = None,
+        is_upcoming: bool = False,
+        is_completed: bool = False,
         include_archived: bool = False,
         limit: int = 50,
         offset: int = 0,
@@ -236,7 +248,11 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         )
         if not include_archived:
             stmt = stmt.where(BookedService.is_archived.is_(False))
-        if status:
+        if is_upcoming:
+            stmt = stmt.where(BookedService.status.in_(["pending", "accepted", "on_going", "hold"]))
+        elif is_completed:
+            stmt = stmt.where(BookedService.status == "completed")
+        elif status:
             stmt = stmt.where(BookedService.status == status)
 
         stmt = stmt.order_by(BookedService.created_at.desc()).limit(limit).offset(offset)
@@ -294,6 +310,39 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         await self.session.commit()
         return bool(res.rowcount and res.rowcount > 0)
 
+    async def cancel_pending_offers(
+        self,
+        booking_id: UUID,
+        customer_id: UUID | None = None,
+        service_id: UUID | None = None,
+    ) -> int:
+        pending = (
+            await self.session.execute(
+                select(ServiceOffer).where(
+                    ServiceOffer.booking_id == booking_id,
+                    ServiceOffer.status == "pending",
+                )
+            )
+        ).scalars().all()
+        if not pending and customer_id is not None and service_id is not None:
+            pending = (
+                await self.session.execute(
+                    select(ServiceOffer).where(
+                        ServiceOffer.customer_id == customer_id,
+                        ServiceOffer.service_id == service_id,
+                        ServiceOffer.status == "pending",
+                    )
+                )
+            ).scalars().all()
+        if not pending:
+            return 0
+        now = datetime.now(timezone.utc)
+        for offer in pending:
+            offer.status = "cancelled"
+            offer.updated_at = now
+        await self.session.commit()
+        return len(pending)
+
     async def update_booking_fields(self, booking_id: UUID, fields: dict[str, Any]) -> BookingDomain | None:
         stmt = select(BookedService).where(BookedService.id == booking_id)
         res = await self.session.execute(stmt)
@@ -343,12 +392,15 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         return out
 
     async def get_escrow_amount(self, booking_id: UUID) -> Decimal | None:
-        stmt = select(Payment.amount).where(
+        stmt = select(func.coalesce(func.sum(Payment.amount), Decimal("0"))).where(
             Payment.booking_id == booking_id,
-            Payment.status == "paid",
+            Payment.status == "payment_completed",
         )
         res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
+        total = res.scalar_one_or_none()
+        if total is None or Decimal(str(total)) <= 0:
+            return None
+        return Decimal(str(total))
 
     async def has_refund_transaction(self, booking_id: UUID) -> bool:
         stmt = select(func.count(WalletTransaction.id)).where(
@@ -368,8 +420,9 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         amount: Decimal,
         note: str,
     ) -> None:
-        # 1. Update customer wallet amount
-        c_stmt = select(Customer).where(Customer.id == customer_id)
+        now = datetime.now(timezone.utc)
+        # 1. Lock customer row and credit wallet amount
+        c_stmt = select(Customer).where(Customer.id == customer_id).with_for_update()
         c_res = await self.session.execute(c_stmt)
         customer = c_res.scalar_one_or_none()
         if customer:
@@ -387,9 +440,21 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             payment_type="wallet",
             transaction_id=str(booking_id),
             note=note,
-            created_date=datetime.now(timezone.utc),
+            created_date=now,
         )
         self.session.add(tx)
+
+        # 3. Transition completed Payment rows and booking payment_status to payment_cancelled
+        await self.session.execute(
+            update(Payment)
+            .where(Payment.booking_id == booking_id, Payment.status == "payment_completed")
+            .values(status="payment_cancelled", updated_at=now)
+        )
+        await self.session.execute(
+            update(BookedService)
+            .where(BookedService.id == booking_id)
+            .values(payment_status="payment_cancelled", payment_completed=False)
+        )
         await self.session.commit()
 
     async def upsert_payment_record(
@@ -397,18 +462,26 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         booking_id: UUID,
         customer_id: UUID,
         amount: Decimal,
-        status: str = "paid",
+        status: str = "payment_completed",
         payment_method: str = "chapa",
         provider_ref: str | None = None,
+        provider: str | None = None,
     ) -> None:
-        stmt = select(Payment).where(Payment.booking_id == booking_id)
+        stmt = (
+            select(Payment)
+            .where(Payment.booking_id == booking_id)
+            .order_by(Payment.created_at.desc().nullslast())
+            .limit(1)
+        )
         res = await self.session.execute(stmt)
         existing = res.scalar_one_or_none()
         now = datetime.now(timezone.utc)
+        resolved_provider = provider or payment_method
         if existing:
             existing.amount = amount
             existing.status = status
             existing.payment_method = payment_method
+            existing.provider = resolved_provider
             existing.provider_ref = provider_ref
             existing.updated_at = now
         else:
@@ -420,7 +493,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                 currency="ETB",
                 status=status,
                 payment_method=payment_method,
-                provider="chapa",
+                provider=resolved_provider,
                 provider_ref=provider_ref,
                 created_at=now,
                 updated_at=now,

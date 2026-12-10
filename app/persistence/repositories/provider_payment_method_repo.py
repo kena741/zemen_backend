@@ -48,6 +48,18 @@ class ProviderPaymentMethodRepository(BaseRepository[ProviderPaymentMethod, Prov
         res = await self.session.execute(stmt)
         return [self.to_domain(m) for m in res.scalars().all()]
 
+    async def get_owned_by_id(
+        self, provider_id: UUID, method_id: UUID
+    ) -> ProviderPaymentMethodDomain | None:
+        """Return a payout method only if owned by the given provider."""
+        stmt = select(self.model).where(
+            self.model.id == method_id,
+            self.model.provider_id == provider_id,
+        )
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
     async def get_default_for_provider(self, provider_id: UUID) -> ProviderPaymentMethodDomain | None:
         stmt = (
             select(self.model)

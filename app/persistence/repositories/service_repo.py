@@ -443,7 +443,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             self.model.status.is_(True),
             or_(
                 self.model.approved.is_(False),
-                self.model.feature_requested_status.ilike("pending"),
+                self.model.feature_requested_status == "pending",
             ),
         )
         res = await self.session.execute(stmt)

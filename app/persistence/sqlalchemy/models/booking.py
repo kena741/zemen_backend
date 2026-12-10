@@ -1,13 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistence.sqlalchemy.base import Base
 from app.persistence.sqlalchemy.enums import BOOKING_STATUS, FEATURE_REQUEST_STATUS, PAYMENT_STATUS
+
+if TYPE_CHECKING:
+    from app.persistence.sqlalchemy.models.finance import Payment
 
 
 class BookedService(Base):
@@ -80,19 +84,32 @@ class BookedService(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    payments: Mapped[list["Payment"]] = relationship(
+        "Payment",
+        back_populates="booking",
+        order_by="Payment.created_at",
+    )
+
 
 class ServiceOffer(Base):
     __tablename__ = "service_offer"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    # Historical schema stores these as text (not uuid FKs).
-    service_id: Mapped[str] = mapped_column(Text, nullable=False)
-    customer_id: Mapped[str] = mapped_column(Text, nullable=False)
-    provider_id: Mapped[str] = mapped_column(Text, nullable=False)
+    service_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("service.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     offered_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False)
-    booking_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    booking_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("booked_service.id", ondelete="SET NULL"), nullable=True
+    )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -109,12 +126,18 @@ class JobRequest(Base):
     accepted: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     bid_list: Mapped[list | None] = mapped_column("bidList", ARRAY(JSONB), nullable=True)
     bid_price: Mapped[str | None] = mapped_column("bidPrice", Text, nullable=True)
-    customer_id: Mapped[UUID | None] = mapped_column("customerId", Uuid(as_uuid=True), nullable=True)
+    customer_id: Mapped[UUID | None] = mapped_column(
+        "customerId", Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     handyman_id: Mapped[str | None] = mapped_column("handymanId", Text, nullable=True)
     price: Mapped[str | None] = mapped_column(Text, nullable=True)
-    provider_id: Mapped[UUID | None] = mapped_column("providerId", Uuid(as_uuid=True), nullable=True)
-    service_id: Mapped[UUID | None] = mapped_column("serviceId", Uuid(as_uuid=True), nullable=True)
+    provider_id: Mapped[UUID | None] = mapped_column(
+        "providerId", Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="SET NULL"), nullable=True
+    )
+    service_id: Mapped[UUID | None] = mapped_column(
+        "serviceId", Uuid(as_uuid=True), ForeignKey("service.id", ondelete="SET NULL"), nullable=True
+    )
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str | None] = mapped_column(FEATURE_REQUEST_STATUS, nullable=True)
     is_paid: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

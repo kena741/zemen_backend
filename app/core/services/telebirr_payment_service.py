@@ -12,8 +12,9 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security.deps import AuthContext
-from app.core.services import payment_writes
+from app.core.services import payment_service
 from app.core.services.chapa_payment_service import ChapaPaymentService
+from app.core.services.payment_service import PaymentService
 from app.core.services.telebirr_client import (
     TelebirrCheckoutMode,
     TelebirrError,
@@ -26,6 +27,8 @@ from app.core.services.telebirr_client import (
 )
 from app.domain.exceptions import EntityNotFoundError, ValidationError
 from app.persistence.repositories.app_settings_repo import AppSettingsRepository
+from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.payment_repo import PaymentRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 
@@ -67,7 +70,7 @@ class TelebirrPaymentService:
         self,
         *,
         ctx: AuthContext,
-        amount: float,
+        amount: float | None = None,
         purpose: str = "wallet",
         return_url: str | None = None,
         return_path: str | None = None,
@@ -75,22 +78,64 @@ class TelebirrPaymentService:
         provider_id: UUID | None = None,
         booking_id: UUID | None = None,
         service_id: UUID | None = None,
+        remaining_balance: bool = False,
+        extra_payment: bool = False,
         web_base_url: str | None = None,
     ) -> dict[str, Any]:
-        if amount < MIN_AMOUNT or amount > MAX_AMOUNT:
+        purpose_clean = (purpose or "wallet").strip().lower()
+        if purpose_clean not in {"wallet", "activation", "booking", "tier", "featured"}:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unknown payment purpose",
+            )
+
+        from app.core.services.telebirr_client import generate_merch_order_id
+
+        booking = None
+        due_amount: Decimal | None = None
+        if purpose_clean == "booking":
+            if booking_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="bookingId is required for booking payment",
+                )
+            pay_svc = PaymentService(self.db)
+            booking = await pay_svc.booking_payments.get_owned_booking(booking_id, ctx)
+            is_top_up = remaining_balance or extra_payment
+            if booking.payment_completed is True and not is_top_up:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Booking already paid",
+                )
+            due_amount, _ = await pay_svc.resolve_booking_due(
+                booking,
+                remaining_balance=remaining_balance,
+                extra_payment=extra_payment,
+            )
+            if due_amount <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="No payment due for booking",
+                )
+            checkout_amount = float(due_amount)
+            prefix = "apiext" if extra_payment else ("apirem" if remaining_balance else "apiinit")
+            tx_ref = generate_merch_order_id(prefix)
+        else:
+            if amount is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="amount is required",
+                )
+            checkout_amount = float(amount)
+            tx_ref = generate_merch_order_id("api")
+
+        if checkout_amount < MIN_AMOUNT or checkout_amount > MAX_AMOUNT:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"Amount must be between ETB {int(MIN_AMOUNT)} "
                     f"and {int(MAX_AMOUNT):,}"
                 ),
-            )
-
-        purpose_clean = (purpose or "wallet").strip().lower()
-        if purpose_clean not in {"wallet", "activation", "booking", "tier", "featured"}:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Unknown payment purpose",
             )
 
         checkout_mode: TelebirrCheckoutMode = "miniapp" if mode == "miniapp" else "h5"
@@ -115,17 +160,31 @@ class TelebirrPaymentService:
 
         parts = urlsplit(redirect)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
-        # tx_ref filled after we know merch order id — create_checkout generates it
-        # We generate merch id first so redirect can include it.
-        from app.core.services.telebirr_client import generate_merch_order_id
-
-        tx_ref = generate_merch_order_id("api")
         query["tx_ref"] = tx_ref
         query["purpose"] = purpose_clean
-        query["amount"] = f"{amount:.2f}"
+        query["amount"] = f"{checkout_amount:.2f}"
         redirect = urlunsplit(
             (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
         )
+
+        if purpose_clean == "booking" and booking is not None:
+            assert due_amount is not None
+            resolved_customer_id = booking.customer_id or ctx.customer_id
+            if resolved_customer_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Customer not resolved for booking payment",
+                )
+            await PaymentRepository(self.db).create_payment(
+                booking_id=booking.id,
+                customer_id=resolved_customer_id,
+                amount=due_amount,
+                payment_method="telebirr",
+                provider="telebirr",
+                provider_ref=tx_ref,
+                currency="ETB",
+                status="pending_payment",
+            )
 
         if purpose_clean == "activation":
             pid = provider_id or ctx.provider_id
@@ -144,8 +203,8 @@ class TelebirrPaymentService:
         try:
             checkout = await create_checkout(
                 config=config,
-                title=f"Zemen {purpose_clean} ETB {amount:.2f}",
-                amount=amount,
+                title=f"Zemen {purpose_clean} ETB {checkout_amount:.2f}",
+                amount=checkout_amount,
                 merch_order_id=tx_ref,
                 redirect_url=redirect,
                 mode=checkout_mode,
@@ -184,8 +243,11 @@ class TelebirrPaymentService:
             logger.exception("Telebirr notify queryOrder failed")
             return {"success": False, "message": str(exc)}, 500
 
+        payment_repo = PaymentRepository(self.db)
         notify_looks_paid = is_notify_success(notification)
         if not order.paid and not notify_looks_paid:
+            if order.failed:
+                await payment_repo.mark_cancelled_by_ref(merch_order_id)
             return {
                 "success": True,
                 "message": (
@@ -199,6 +261,29 @@ class TelebirrPaymentService:
                 "success": False,
                 "message": f"Order not paid yet ({order.trade_status or 'unknown'})",
             }, 202
+
+        pay = await payment_repo.get_by_provider_ref(merch_order_id)
+        if pay is not None and pay.booking_id is not None and pay.status != "payment_completed":
+            booking = await MobileBookingRepository(self.db).get_booking_entity(pay.booking_id)
+            if booking is not None:
+                paid_amt = (
+                    Decimal(str(order.amount)).quantize(Decimal("0.01"))
+                    if order.amount and Decimal(str(order.amount)) > 0
+                    else Decimal(str(pay.amount))
+                )
+                rem, ext = payment_service.infer_booking_phase(booking, merch_order_id)
+                await PaymentService(self.db).apply_booking_payment(
+                    booking=booking,
+                    customer_id=pay.customer_id,
+                    tx_ref=merch_order_id,
+                    paid_amount=paid_amt,
+                    currency="ETB",
+                    payment_method="telebirr",
+                    provider="telebirr",
+                    remaining_balance=rem,
+                    extra_payment=ext,
+                    enforce_expected=False,
+                )
 
         return {
             "success": True,
@@ -280,9 +365,8 @@ class TelebirrPaymentService:
         )
 
         if purpose_clean == "wallet":
-            result = await payment_writes.credit_wallet_topup(
-                self.db,
-                ctx=ctx,
+            result = await PaymentService(self.db).credit_wallet_topup(
+                user_id=ctx.user_id,
                 tx_ref=order_id,
                 amount=paid_amount,
                 account_type=account_type or "customer",
@@ -335,8 +419,7 @@ class TelebirrPaymentService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="bookingId is required",
                 )
-            return await payment_writes.finalize_booking_telebirr_payment(
-                self.db,
+            return await PaymentService(self.db).finalize_telebirr_booking_payment(
                 ctx=ctx,
                 booking_id=booking_id,
                 tx_ref=order_id,

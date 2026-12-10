@@ -266,7 +266,7 @@ async def verify_payment_body(
     db: Db,
 ) -> dict[str, Any]:
     service = _get_booking_service(db)
-    return await service.verify_payment(body.booking_id, ctx=ctx)
+    return await service.verify_payment(body.booking_id, tx_ref=body.tx_ref, ctx=ctx)
 
 
 @router.post(
@@ -336,9 +336,10 @@ async def verify_payment(
     booking_id: UUID,
     ctx: CanWriteBookings,
     db: Db,
+    tx_ref: str | None = Query(default=None, alias="txRef"),
 ) -> dict[str, Any]:
     service = _get_booking_service(db)
-    return await service.verify_payment(booking_id, ctx=ctx)
+    return await service.verify_payment(booking_id, tx_ref=tx_ref, ctx=ctx)
 
 
 @router.post(
@@ -377,6 +378,7 @@ async def settle_payment(
         commission_amount=body.commission_amount,
         complete_job=body.complete_job,
         replace_existing_payout=body.replace_existing_payout,
+        payment_method=body.payment_method,
         ctx=ctx,
     )
 

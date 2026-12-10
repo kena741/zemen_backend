@@ -78,7 +78,7 @@ def _client(ctx: AuthContext | None = None, db: _Db | None = None) -> TestClient
 def test_new_plan3_routes_require_auth():
     client = TestClient(create_app())
     sid = str(uuid4())
-    assert client.post(f"/api/v1/bookings/{sid}/cancel", json={}).status_code == 401
+    assert client.post(f"/api/v1/customers/me/bookings/{sid}/cancel", json={}).status_code == 401
     assert client.post("/api/v1/jobs", json={"title": "t"}).status_code == 401
     assert client.post(f"/api/v1/jobs/{sid}/close").status_code == 401
     assert client.post(f"/api/v1/jobs/{sid}/bid", json={"bidPrice": "10"}).status_code == 401

@@ -3,16 +3,13 @@ Integration tests: Booking endpoints.
 
 Coverage
 --------
-GET  /api/v1/bookings           — list customer bookings
-POST /api/v1/bookings           — create booking
-GET  /api/v1/bookings/provider  — list provider bookings
-GET  /api/v1/bookings/{id}     — get booking detail
-POST /api/v1/bookings/{id}/accept       — provider accepts
-POST /api/v1/bookings/{id}/reject       — provider rejects
-POST /api/v1/bookings/{id}/cancel       — customer cancels
-POST /api/v1/bookings/{id}/status       — provider updates status
-POST /api/v1/bookings/{id}/verify-otp   — verify completion OTP
-POST /api/v1/bookings/{id}/service-proof — upload before/after proof
+GET  /api/v1/customers/me/bookings              — list customer bookings
+POST /api/v1/bookings                           — create booking (shared)
+GET  /api/v1/bookings/{id}                      — get booking detail (shared)
+POST /api/v1/providers/me/bookings/{id}/accept  — provider accepts
+POST /api/v1/providers/me/bookings/{id}/decline — provider rejects
+POST /api/v1/customers/me/bookings/{id}/cancel  — customer cancels
+POST /api/v1/providers/me/bookings/{id}/verify-otp — verify completion OTP
 """
 
 from __future__ import annotations
@@ -30,7 +27,7 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_list_customer_bookings_401_no_token(client):
-    resp = await client.get("/api/v1/bookings")
+    resp = await client.get("/api/v1/customers/me/bookings")
     assert resp.status_code == 401
 
 
@@ -39,7 +36,7 @@ async def test_list_customer_bookings_403_no_customer_profile(client, seed_provi
     """A provider without a customer profile is forbidden."""
     prov, user_id, _, token = await seed_provider(phone="+251960000001")
     resp = await client.get(
-        "/api/v1/bookings",
+        "/api/v1/customers/me/bookings",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 403
@@ -48,7 +45,7 @@ async def test_list_customer_bookings_403_no_customer_profile(client, seed_provi
 @pytest.mark.asyncio
 async def test_list_customer_bookings_200_empty(customer_client):
     ac, cust = customer_client
-    resp = await ac.get("/api/v1/bookings")
+    resp = await ac.get("/api/v1/customers/me/bookings")
     assert resp.status_code == 200
     body = resp.json()
     assert "items" in body
@@ -60,7 +57,7 @@ async def test_list_customer_bookings_200_empty(customer_client):
 async def test_list_customer_bookings_200_with_data(customer_client, seed_booking):
     ac, cust = customer_client
     bk = await seed_booking(customer_id=cust.id)
-    resp = await ac.get("/api/v1/bookings")
+    resp = await ac.get("/api/v1/customers/me/bookings")
     assert resp.status_code == 200
     ids = [i["id"] for i in resp.json()["items"]]
     assert str(bk.id) in ids
@@ -72,7 +69,7 @@ async def test_list_customer_bookings_filtered_by_status(customer_client, seed_b
     pending_bk = await seed_booking(customer_id=cust.id, status="pending")
     await seed_booking(customer_id=cust.id, status="accepted")
 
-    resp = await ac.get("/api/v1/bookings?status=pending")
+    resp = await ac.get("/api/v1/customers/me/bookings?status=pending")
     assert resp.status_code == 200
     items = resp.json()["items"]
     for item in items:
@@ -87,7 +84,7 @@ async def test_list_customer_bookings_pagination(customer_client, seed_booking):
     for _ in range(3):
         await seed_booking(customer_id=cust.id)
 
-    resp = await ac.get("/api/v1/bookings?limit=2&offset=0")
+    resp = await ac.get("/api/v1/customers/me/bookings?limit=2&offset=0")
     assert resp.status_code == 200
     body = resp.json()
     assert body["meta"]["limit"] == 2
@@ -222,7 +219,7 @@ async def test_customer_cancel_booking_200(customer_client, seed_booking, seed_p
     prov, _, _, _ = await seed_provider(phone="+251960000011")
     bk = await seed_booking(provider_id=prov.id, customer_id=cust.id, status="accepted")
     resp = await ac.post(
-        f"/api/v1/bookings/{bk.id}/cancel",
+        f"/api/v1/customers/me/bookings/{bk.id}/cancel",
         json={"reason": "Changed my mind"},
     )
     assert resp.status_code == 200
@@ -233,7 +230,7 @@ async def test_cancel_requires_customer_role(provider_client, seed_booking):
     ac, prov = provider_client
     bk = await seed_booking(provider_id=prov.id, status="accepted")
     resp = await ac.post(
-        f"/api/v1/bookings/{bk.id}/cancel",
+        f"/api/v1/customers/me/bookings/{bk.id}/cancel",
         json={"reason": "Provider trying to cancel"},
     )
     assert resp.status_code == 403

@@ -110,6 +110,13 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             archived_at=domain.archived_at,
         )
 
+    async def get_by_id_for_update(self, provider_id: UUID) -> ProviderDomain | None:
+        """Fetch and row-lock a provider inside the active transaction."""
+        stmt = select(self.model).where(self.model.id == provider_id).with_for_update()
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
     async def get_by_user_id(self, user_id: UUID) -> ProviderDomain | None:
         stmt = (
             select(self.model)

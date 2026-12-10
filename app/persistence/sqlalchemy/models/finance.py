@@ -1,29 +1,41 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, Numeric, Text, Uuid, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.persistence.sqlalchemy.base import Base
 from app.persistence.sqlalchemy.enums import PAYMENT_STATUS
+
+if TYPE_CHECKING:
+    from app.persistence.sqlalchemy.models.booking import BookedService
+    from app.persistence.sqlalchemy.models.identity import Customer
 
 
 class Payment(Base):
     __tablename__ = "payments"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    booking_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    customer_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    booking_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("booked_service.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    customer_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
     amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     currency: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(PAYMENT_STATUS, nullable=False)
     payment_method: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    booking: Mapped["BookedService | None"] = relationship("BookedService", back_populates="payments")
+    customer: Mapped["Customer"] = relationship("Customer", back_populates="payments")
 
 
 class WalletTransaction(Base):
@@ -38,8 +50,12 @@ class WalletTransaction(Base):
     transaction_id: Mapped[str | None] = mapped_column("transactionId", Text, nullable=True)
     type: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_id: Mapped[UUID | None] = mapped_column("userId", Uuid(as_uuid=True), nullable=True)
-    provider_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
-    customer_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    provider_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    customer_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
 
 class WithdrawalHistory(Base):

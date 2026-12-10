@@ -176,6 +176,9 @@ class WithdrawalRepository(BaseRepository[WithdrawalHistory, WithdrawalDomain]):
         bank_name: str | None = None,
         account_number: str | None = None,
         holder_name: str | None = None,
+        swift_code: str | None = None,
+        *,
+        auto_commit: bool = True,
     ) -> WithdrawalDomain:
         from uuid import uuid4
         now = datetime.now(timezone.utc)
@@ -189,11 +192,33 @@ class WithdrawalRepository(BaseRepository[WithdrawalHistory, WithdrawalDomain]):
             bank_name=bank_name,
             account_number=account_number,
             holder_name=holder_name,
+            swift_code=swift_code,
             created_date=now,
         )
         self.session.add(entity)
-        await self.session.commit()
+        if auto_commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
         await self.session.refresh(entity)
         return self.to_domain(entity)
+
+    async def get_owned_entity(
+        self, withdrawal_id: UUID, *, provider_id: UUID
+    ) -> WithdrawalHistory | None:
+        """Fetch a withdrawal entity owned by the provider."""
+        stmt = select(self.model).where(
+            self.model.id == withdrawal_id,
+            self.model.provider_id == provider_id,
+        )
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def mark_cancelled(self, entity: WithdrawalHistory) -> WithdrawalHistory:
+        """Persist cancelled status on a withdrawal entity within the active transaction."""
+        entity.payment_status = "cancelled"
+        await self.session.flush()
+        await self.session.refresh(entity)
+        return entity
 
 

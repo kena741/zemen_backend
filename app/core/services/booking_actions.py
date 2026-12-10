@@ -150,17 +150,18 @@ async def cancel_booking(
     pending = (
         await db.execute(
             select(ServiceOffer).where(
-                ServiceOffer.booking_id == str(booking.id),
+                ServiceOffer.booking_id == booking.id,
                 ServiceOffer.status == "pending",
             )
         )
     ).scalars().all()
-    if not pending and booking.customer_id is not None:
+    if not pending and booking.customer_id is not None and booking.service_id is not None:
+        customer_ids = [cid for cid in (booking.customer_id, user_id) if cid is not None]
         pending = (
             await db.execute(
                 select(ServiceOffer).where(
-                    ServiceOffer.customer_id.in_([str(booking.customer_id), str(user_id)]),
-                    ServiceOffer.service_id == str(booking.service_id or ""),
+                    ServiceOffer.customer_id.in_(customer_ids),
+                    ServiceOffer.service_id == booking.service_id,
                     ServiceOffer.status == "pending",
                 )
             )

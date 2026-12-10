@@ -357,6 +357,9 @@ async def seed_provider(db_session: AsyncSession, seed_user):
         first_name: str = "Test",
         last_name: str = "Provider",
         service_tier_max: int = 5,
+        active: bool = True,
+        activation_paid: bool = True,
+        archived_at: datetime | None = None,
     ):
         if phone is None:
             phone = f"+2519{secrets.randbelow(90000000) + 10000000}"
@@ -368,8 +371,9 @@ async def seed_provider(db_session: AsyncSession, seed_user):
             first_name=first_name,
             last_name=last_name,
             phone_number=phone,
-            active=True,
-            activation_paid=False,
+            active=active,
+            activation_paid=activation_paid,
+            archived_at=archived_at,
             service_tier_max=service_tier_max,
             verified_subcategory_ids=[],
             social_links={},
@@ -468,6 +472,11 @@ async def seed_service(db_session: AsyncSession):
         is_archived: bool = False,
         status: bool = True,
         allows_custom_offer: bool = False,
+        pre_payment: bool = False,
+        pre_payment_percent: float | None = None,
+        pricing_type: str = "ONE_TIME",
+        billing_interval: str | None = None,
+        billing_interval_count: int | None = None,
     ) -> Service:
         from app.persistence.sqlalchemy.models.catalog import Category, SubCategory
         from app.persistence.sqlalchemy.models.identity import Provider
@@ -481,6 +490,8 @@ async def seed_service(db_session: AsyncSession):
                     email=f"svc-prov-{pid.hex[:8]}@test.local",
                     first_name="Svc",
                     last_name="Provider",
+                    active=True,
+                    activation_paid=True,
                     created_at=datetime.now(timezone.utc),
                     updated_at=datetime.now(timezone.utc),
                 )
@@ -513,7 +524,8 @@ async def seed_service(db_session: AsyncSession):
             type="fixed",
             service_location_mode="onsite",
             price=price,
-            pre_payment=False,
+            pre_payment=pre_payment,
+            pre_payment_percent=pre_payment_percent,
             feature=False,
             status=status,
             active=True,
@@ -521,7 +533,9 @@ async def seed_service(db_session: AsyncSession):
             created_at=datetime.now(timezone.utc),
             approved=approved,
             allows_custom_offer=allows_custom_offer,
-            pricing_type="ONE_TIME",
+            pricing_type=pricing_type,
+            billing_interval=billing_interval,
+            billing_interval_count=billing_interval_count,
             is_archived=is_archived,
         )
         db_session.add(svc)

@@ -7,9 +7,9 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.services.customer_profile_service import CustomerProfileService
+from app.core.services.customer import CustomerProfileService
 from app.domain.customer import CustomerDomain
-from app.domain.exceptions import EntityConflictError, EntityNotFoundError
+from app.domain.exceptions import EntityConflictError, EntityNotFoundError, ValidationError
 
 
 @pytest.fixture
@@ -67,4 +67,30 @@ async def test_update_profile_success(customer_service, mock_customer_repo):
     updated = await customer_service.update_profile(cust_id, {"last_name": "Updated"})
     assert updated.last_name == "Updated"
     mock_customer_repo.update_customer.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_lookup_profile_filters_and_errors(customer_service, mock_customer_repo):
+    cust_id = uuid4()
+    domain = CustomerDomain(
+        id=cust_id,
+        first_name="Sara",
+        last_name="Tadesse",
+        phone="+251911223344",
+        email="sara@example.com",
+    )
+    mock_customer_repo.get_by_id.return_value = domain
+    mock_customer_repo.get_by_phone.return_value = domain
+    mock_customer_repo.get_by_email.return_value = domain
+
+    assert (await customer_service.lookup_profile(customer_id=cust_id)).id == cust_id
+    assert (await customer_service.lookup_profile(phone="+251911223344")).id == cust_id
+    assert (await customer_service.lookup_profile(email="sara@example.com")).id == cust_id
+
+    with pytest.raises(ValidationError):
+        await customer_service.lookup_profile()
+
+    mock_customer_repo.get_by_phone.return_value = None
+    with pytest.raises(EntityNotFoundError):
+        await customer_service.lookup_profile(phone="+251900000000")
 

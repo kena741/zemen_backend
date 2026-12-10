@@ -556,6 +556,76 @@ async def finalize_booking_telebirr_payment(
     }
 
 
+async def create_booking_with_wallet(
+    db: AsyncSession,
+    *,
+    ctx: AuthContext,
+    create_booking,
+    payload: dict,
+) -> dict:
+    """Atomic Initial Payment: create Booking then wallet debit; rollback on failure leaves no unpaid row."""
+    if ctx.customer_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer profile required")
+    data = dict(payload)
+    data["payment_completed"] = False
+    data["payment_status"] = "pending_payment"
+    data["payment_type"] = "wallet"
+    created = await create_booking(data)
+    booking_id = created.id if hasattr(created, "id") else created.get("id")
+    return await pay_booking_with_wallet(db, ctx=ctx, booking_id=booking_id)
+
+
+async def create_booking_from_gateway_payment(
+    db: AsyncSession,
+    *,
+    ctx: AuthContext,
+    tx_ref: str,
+    amount: Decimal,
+    gateway: str,
+    create_booking,
+    payload: dict,
+) -> dict:
+    """Idempotent Initial Payment: paid gateway tx_ref → at most one Booking."""
+    if ctx.customer_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Customer profile required")
+    ref = (tx_ref or "").strip()
+    if not ref:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tx_ref is required")
+    payment_repo = PaymentRepository(db)
+    existing = await payment_repo.get_by_provider_ref(ref)
+    if existing is not None and existing.booking_id is not None:
+        return {
+            "ok": True,
+            "bookingId": str(existing.booking_id),
+            "tx_ref": ref,
+            "created": False,
+        }
+    method = "chapa" if gateway == "chapa" else "telebirr"
+    data = dict(payload)
+    data["payment_completed"] = True
+    data["payment_status"] = "payment_completed"
+    data["payment_type"] = method
+    if amount > 0:
+        data["total_amount"] = amount
+    created = await create_booking(data)
+    booking_id = created.id if hasattr(created, "id") else created.get("id")
+    await payment_repo.create_completed(
+        booking_id=booking_id,
+        customer_id=ctx.customer_id,
+        amount=amount if amount > 0 else Decimal("0"),
+        provider_ref=ref,
+        payment_method=method,
+        provider=method,
+    )
+    await db.flush()
+    return {
+        "ok": True,
+        "bookingId": str(booking_id),
+        "tx_ref": ref,
+        "created": True,
+    }
+
+
 async def cancel_pending_withdrawal(db: AsyncSession, *, ctx: AuthContext, withdrawal_id: UUID) -> WithdrawalHistory:
     if ctx.provider_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Provider profile required")

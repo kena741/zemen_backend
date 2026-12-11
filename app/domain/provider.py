@@ -68,10 +68,16 @@ class HandymanDomain:
     user_name: str | None = None
     profile_image: str | None = None
     active: bool = True
+    is_active: bool = True
     created_at: datetime | None = None
+    user_type: str | None = None
+    category: str | None = None
+    sub_category: str | None = None
     category_id: UUID | None = None
     sub_category_id: UUID | None = None
+    country_code: str | None = None
     address: str | None = None
+    slug: str | None = None
     fcm_token: str | None = None
 
     @property

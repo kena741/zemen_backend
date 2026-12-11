@@ -21,6 +21,11 @@ from app.api.v1.schemas.provider.documents import (
     ProviderDocumentWrite,
     SignedDeliveryUploadBody,
 )
+from app.api.v1.schemas.provider.handymen import (
+    HandymanCreate,
+    HandymanOut,
+    HandymanPatch,
+)
 from app.api.v1.schemas.provider.legacy import (
     PaymentMethodOut,
     PaymentMethodWrite,
@@ -41,6 +46,9 @@ __all__ = [
     "BookingOut",
     "CompanyOut",
     "CompanyWrite",
+    "HandymanCreate",
+    "HandymanOut",
+    "HandymanPatch",
     "MonthlyEarningsOut",
     "PaymentMethodOut",
     "PaymentMethodWrite",

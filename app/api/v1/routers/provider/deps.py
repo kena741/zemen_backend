@@ -11,6 +11,7 @@ from app.core.services.provider import (
     ProviderBookingsService,
     ProviderCompanyService,
     ProviderDocumentService,
+    ProviderHandymenService,
     ProviderProfileService,
     ProviderServiceManagementService,
 )
@@ -68,3 +69,9 @@ def get_provider_bookings_service(
         booking_repo=MobileBookingRepository(db),
         handyman_repo=HandymanRepository(db),
     )
+
+
+def get_provider_handymen_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderHandymenService:
+    return ProviderHandymenService(handyman_repo=HandymanRepository(db))

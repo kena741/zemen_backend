@@ -110,3 +110,24 @@ class DocumentRequestNotFoundError(EntityNotFoundError):
 
     def __init__(self, request_id: UUID | str) -> None:
         super().__init__("ProviderDocumentRequest", str(request_id))
+
+
+class HandymanNotFoundError(EntityNotFoundError):
+    """Raised when a handyman cannot be found or is not owned by the provider."""
+
+    def __init__(self, handyman_id: UUID | str) -> None:
+        super().__init__("Handyman", str(handyman_id))
+
+
+class HandymanConflictError(EntityConflictError):
+    """Raised when a handyman operation conflicts with existing records or bookings."""
+
+    def __init__(self, message: str, *, reason: str = "handyman_conflict") -> None:
+        super().__init__(message=message, details={"reason": reason})
+
+
+class HandymanValidationError(ValidationError):
+    """Raised when a handyman payload fails validation."""
+
+    def __init__(self, message: str = "Invalid handyman payload.") -> None:
+        super().__init__(message, details={"reason": "invalid_handyman_data"})

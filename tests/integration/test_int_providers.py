@@ -224,6 +224,69 @@ async def test_handyman_crud(provider_client):
     assert get_del.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_handyman_validation_conflicts_and_isolation(
+    provider_client,
+    seed_provider,
+    seed_booking,
+    db_session,
+):
+    from app.api.v1.routers.provider.deps import get_provider_handymen_service
+
+    client, prov = provider_client
+    other_prov, _, _, _ = await seed_provider()
+
+    phone_local = f"09{secrets.randbelow(90000000) + 10000000}"
+    create_resp = await client.post(
+        "/api/v1/providers/me/handymen",
+        json={"firstName": "Dawit", "phoneNumber": phone_local, "isActive": True},
+    )
+    assert create_resp.status_code == 201
+    hm = create_resp.json()
+    assert hm["phoneNumber"] == f"+251{phone_local[1:]}"
+    assert hm["isActive"] is True
+
+    # Duplicate phone for same provider -> 409
+    dup_resp = await client.post(
+        "/api/v1/providers/me/handymen",
+        json={"firstName": "Dup", "phoneNumber": hm["phoneNumber"]},
+    )
+    assert dup_resp.status_code == 409
+
+    # Empty patch -> 422
+    empty_patch = await client.patch(f"/api/v1/providers/me/handymen/{hm['id']}", json={})
+    assert empty_patch.status_code == 422
+
+    # Active filter
+    deact_resp = await client.patch(
+        f"/api/v1/providers/me/handymen/{hm['id']}",
+        json={"isActive": False},
+    )
+    assert deact_resp.status_code == 200
+    assert deact_resp.json()["isActive"] is False
+    assert deact_resp.json()["active"] is False
+
+    active_list = (await client.get("/api/v1/providers/me/handymen", params={"active": True})).json()
+    assert hm["id"] not in [row["id"] for row in active_list]
+    inactive_list = (await client.get("/api/v1/providers/me/handymen", params={"active": False})).json()
+    assert hm["id"] in [row["id"] for row in inactive_list]
+
+    # Deleting a handyman assigned to a booking -> 409
+    bk = await seed_booking(provider_id=prov.id)
+    bk.handyman_id = hm["id"]
+    await db_session.flush()
+    del_assigned = await client.delete(f"/api/v1/providers/me/handymen/{hm['id']}")
+    assert del_assigned.status_code == 409
+
+    # Cross-provider isolation via service layer (another provider cannot access)
+    from uuid import UUID
+    from app.domain.exceptions import HandymanNotFoundError
+
+    svc = get_provider_handymen_service(db_session)
+    with pytest.raises(HandymanNotFoundError):
+        await svc.get_handyman(other_prov.id, UUID(hm["id"]))
+
+
 # ---------------------------------------------------------------------------
 # Verification Documents
 # ---------------------------------------------------------------------------

@@ -12,9 +12,9 @@ from sqlalchemy.exc import DataError, IntegrityError, OperationalError, SQLAlche
 from app.api.v1.routers.provider.deps import (
     get_provider_company_service,
     get_provider_document_service,
+    get_provider_handymen_service,
     get_provider_profile_service,
 )
-from app.api.v1.routers.providers import get_handyman_service
 from app.core.security.deps import AuthContext
 from app.domain.exceptions import (
     CompanyAlreadyExistsError,
@@ -280,11 +280,11 @@ def test_handymen_crud(api_client, mock_handyman_service):
         last_name="Lemma",
         phone_number="+251911888888",
     )
-    mock_handyman_service.list_for_provider.return_value = [item]
+    mock_handyman_service.list_handymen.return_value = [item]
     mock_handyman_service.create_handyman.return_value = item
 
     client = api_client(auth_context=ctx)
-    client.app.dependency_overrides[get_handyman_service] = lambda: mock_handyman_service
+    client.app.dependency_overrides[get_provider_handymen_service] = lambda: mock_handyman_service
 
     res = client.get("/api/v1/providers/me/handymen")
     assert res.status_code == 200 and len(res.json()) == 1

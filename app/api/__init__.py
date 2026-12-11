@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
         title=f"Zemen Service API — {env_name}",
         version="0.1.0",
         lifespan=lifespan,
+        swagger_ui_parameters={"docExpansion": "none"},
         description=(
             "Dedicated backend for Zemen Service (customer + provider). "
             "Validates existing Supabase Auth JWTs and uses the shared betegna Postgres schema. "
@@ -49,7 +50,13 @@ def create_app() -> FastAPI:
             {"name": "Catalog", "description": "Categories, sub-categories, public services"},
             {"name": "Config", "description": "Banners, taxes, coupons, app/mobile settings"},
             {"name": "Customers", "description": "Customer profile"},
-            {"name": "Providers", "description": "Provider profile, bookings, handymen"},
+            {"name": "Provider Profile", "description": "Provider profile and public lookup"},
+            {"name": "Provider Company", "description": "Provider company profile"},
+            {"name": "Provider Documents", "description": "Provider verification documents, deliveries, and requests"},
+            {"name": "Provider Services", "description": "Provider service offerings management"},
+            {"name": "Provider Bookings", "description": "Provider booking lifecycle and monthly earnings"},
+            {"name": "Provider Handymen", "description": "Provider handyman personnel management"},
+            {"name": "Provider Payment Methods", "description": "Provider payout bank and payment methods"},
             {"name": "Bookings", "description": "booked_service reads / later lifecycle actions"},
             {"name": "Jobs", "description": "job_request lists"},
             {"name": "Offers", "description": "service_offer lists"},

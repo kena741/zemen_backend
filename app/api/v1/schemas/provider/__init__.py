@@ -26,8 +26,10 @@ from app.api.v1.schemas.provider.handymen import (
     HandymanOut,
     HandymanPatch,
 )
-from app.api.v1.schemas.provider.legacy import (
+from app.api.v1.schemas.provider.payment_methods import (
     PaymentMethodOut,
+    PaymentMethodPatch,
+    PaymentMethodUpsert,
     PaymentMethodWrite,
 )
 from app.api.v1.schemas.provider.profile import (
@@ -51,6 +53,8 @@ __all__ = [
     "HandymanPatch",
     "MonthlyEarningsOut",
     "PaymentMethodOut",
+    "PaymentMethodPatch",
+    "PaymentMethodUpsert",
     "PaymentMethodWrite",
     "ProviderDeliveryOut",
     "ProviderDocumentOut",

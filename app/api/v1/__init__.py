@@ -15,7 +15,6 @@ from app.api.v1.routers import (
     offers,
     payments,
     provider,
-    providers,
     reviews,
     storage,
     telegram,
@@ -31,7 +30,6 @@ api_v1_router.include_router(catalog.router)
 api_v1_router.include_router(config.router)
 api_v1_router.include_router(customer.router)
 api_v1_router.include_router(provider.router)
-api_v1_router.include_router(providers.router)
 api_v1_router.include_router(handymen.router)
 api_v1_router.include_router(documents.router)
 api_v1_router.include_router(bookings.router)

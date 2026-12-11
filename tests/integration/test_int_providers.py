@@ -477,11 +477,46 @@ async def test_provider_payment_methods_crud(provider_client):
     assert create_resp.status_code == 200
     pm_data = create_resp.json()
     assert pm_data["holderName"] == "Test Provider LLC"
+    assert pm_data["providerId"] == str(prov.id)
+    assert pm_data["isDefault"] is True
     pm_id = pm_data["id"]
 
-    # 3. Delete payment method
+    # 3. Get single payment method
+    get_resp = await client.get(f"/api/v1/providers/me/payment-methods/{pm_id}")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["id"] == pm_id
+
+    # 4. Partial PATCH (no accountNumber required) + soft deactivate via isActive=false
+    patch_resp = await client.patch(
+        f"/api/v1/providers/me/payment-methods/{pm_id}",
+        json={"holderName": "Updated Holder LLC", "isActive": False},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["holderName"] == "Updated Holder LLC"
+    assert patch_resp.json()["isActive"] is False
+    assert patch_resp.json()["isDefault"] is False
+
+    # 5. Filter list by isActive
+    active_rows = (
+        await client.get("/api/v1/providers/me/payment-methods", params={"isActive": True})
+    ).json()
+    assert pm_id not in [r["id"] for r in active_rows]
+    inactive_rows = (
+        await client.get("/api/v1/providers/me/payment-methods", params={"isActive": False})
+    ).json()
+    assert pm_id in [r["id"] for r in inactive_rows]
+
+    # 6. Empty patch -> 422
+    assert (
+        await client.patch(f"/api/v1/providers/me/payment-methods/{pm_id}", json={})
+    ).status_code == 422
+
+    # 7. Hard delete payment method -> 204, subsequent GET -> 404
     del_resp = await client.delete(f"/api/v1/providers/me/payment-methods/{pm_id}")
     assert del_resp.status_code == 204
+    assert (
+        await client.get(f"/api/v1/providers/me/payment-methods/{pm_id}")
+    ).status_code == 404
 
 
 # ---------------------------------------------------------------------------

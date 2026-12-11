@@ -12,6 +12,7 @@ from app.core.services.provider import (
     ProviderCompanyService,
     ProviderDocumentService,
     ProviderHandymenService,
+    ProviderPaymentMethodsService,
     ProviderProfileService,
     ProviderServiceManagementService,
 )
@@ -22,6 +23,9 @@ from app.persistence.repositories.mobile_booking_repo import MobileBookingReposi
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
 from app.persistence.repositories.provider_document_request_repo import (
     ProviderDocumentRequestRepository,
+)
+from app.persistence.repositories.provider_payment_method_repo import (
+    ProviderPaymentMethodRepository,
 )
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
@@ -75,3 +79,11 @@ def get_provider_handymen_service(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ProviderHandymenService:
     return ProviderHandymenService(handyman_repo=HandymanRepository(db))
+
+
+def get_provider_payment_methods_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderPaymentMethodsService:
+    return ProviderPaymentMethodsService(
+        payment_method_repo=ProviderPaymentMethodRepository(db)
+    )

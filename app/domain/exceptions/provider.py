@@ -131,3 +131,29 @@ class HandymanValidationError(ValidationError):
 
     def __init__(self, message: str = "Invalid handyman payload.") -> None:
         super().__init__(message, details={"reason": "invalid_handyman_data"})
+
+
+class PaymentMethodNotFoundError(EntityNotFoundError):
+    """Raised when a provider payment method cannot be found or is not owned by the provider."""
+
+    def __init__(self, method_id: UUID | str) -> None:
+        super().__init__("PaymentMethod", str(method_id))
+
+
+class PaymentMethodConflictError(EntityConflictError):
+    """Raised when a payment method conflicts with an existing record for the provider."""
+
+    def __init__(
+        self,
+        message: str = "A payment method with this account already exists.",
+        *,
+        reason: str = "payment_method_conflict",
+    ) -> None:
+        super().__init__(message=message, details={"reason": reason})
+
+
+class PaymentMethodValidationError(ValidationError):
+    """Raised when a payment method payload fails validation."""
+
+    def __init__(self, message: str = "Invalid payment method payload.") -> None:
+        super().__init__(message, details={"reason": "invalid_payment_method_data"})

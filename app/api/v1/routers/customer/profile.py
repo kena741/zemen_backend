@@ -15,7 +15,7 @@ from app.api.v1.schemas.customer.profile import (
 from app.core.security.deps import RequireCustomer
 from app.core.services.customer import CustomerProfileService
 
-router = APIRouter(prefix="/customers", tags=["Customers"])
+router = APIRouter(prefix="/customers", tags=["Customer Profile"])
 
 
 @router.get(

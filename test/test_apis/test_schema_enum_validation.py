@@ -7,7 +7,7 @@ from app.api.v1.schemas.booking import BookingCreate, BookingOut
 from app.api.v1.schemas.booking_actions import SetBookingStatusBody
 from app.api.v1.schemas.admin.requests.bookings import UpdateBookingStatusRequest
 from app.api.v1.schemas.admin.requests.providers import PatchCompanyProfileRequest
-from app.api.v1.schemas.job import JobRequestCreate
+from app.api.v1.schemas.customer.jobs import CustomerJobCreate as JobRequestCreate
 
 
 def test_booking_create_strict_payment_status_validation():

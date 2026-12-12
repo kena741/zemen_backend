@@ -79,9 +79,9 @@ def test_new_plan3_routes_require_auth():
     client = TestClient(create_app())
     sid = str(uuid4())
     assert client.post(f"/api/v1/customers/me/bookings/{sid}/cancel", json={}).status_code == 401
-    assert client.post("/api/v1/jobs", json={"title": "t"}).status_code == 401
-    assert client.post(f"/api/v1/jobs/{sid}/close").status_code == 401
-    assert client.post(f"/api/v1/jobs/{sid}/bid", json={"bidPrice": "10"}).status_code == 401
+    assert client.post("/api/v1/customers/me/jobs", json={"title": "t"}).status_code == 401
+    assert client.post(f"/api/v1/customers/me/jobs/{sid}/close").status_code == 401
+    assert client.post(f"/api/v1/providers/me/jobs/{sid}/bid", json={"bidPrice": "10"}).status_code == 401
     assert client.post("/api/v1/offers", json={"serviceId": sid, "offeredPrice": 1}).status_code == 401
     assert client.post(f"/api/v1/offers/{sid}/accept").status_code == 401
     assert client.post("/api/v1/notifications/read", json={}).status_code == 401
@@ -92,8 +92,8 @@ def test_job_and_offer_writes_require_role():
     customer = _client(_ctx(customer=True))
     provider = _client(_ctx(provider=True))
     sid = str(uuid4())
-    assert customer.post(f"/api/v1/jobs/{sid}/bid", json={"bidPrice": "10"}).status_code == 403
-    assert provider.post("/api/v1/jobs", json={"title": "t"}).status_code == 403
+    assert customer.post(f"/api/v1/providers/me/jobs/{sid}/bid", json={"bidPrice": "10"}).status_code == 403
+    assert provider.post("/api/v1/customers/me/jobs", json={"title": "t"}).status_code == 403
     assert provider.post("/api/v1/offers", json={"serviceId": sid, "offeredPrice": 5}).status_code == 403
 
 

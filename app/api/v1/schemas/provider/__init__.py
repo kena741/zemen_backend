@@ -26,6 +26,10 @@ from app.api.v1.schemas.provider.handymen import (
     HandymanOut,
     HandymanPatch,
 )
+from app.api.v1.schemas.provider.jobs import (
+    JobBidCreate,
+    JobRequestOut,
+)
 from app.api.v1.schemas.provider.payment_methods import (
     PaymentMethodOut,
     PaymentMethodPatch,
@@ -51,6 +55,8 @@ __all__ = [
     "HandymanCreate",
     "HandymanOut",
     "HandymanPatch",
+    "JobBidCreate",
+    "JobRequestOut",
     "MonthlyEarningsOut",
     "PaymentMethodOut",
     "PaymentMethodPatch",

@@ -9,11 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.services.customer import (
     CustomerBookingsService,
+    CustomerJobsService,
     CustomerProfileService,
     CustomerSavedServicesService,
 )
 from app.persistence.repositories.coupon_repo import CouponRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.job_request_repo import JobRequestRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.saved_services_repo import SavedServicesRepository
@@ -44,3 +46,9 @@ def get_customer_bookings_service(
         tax_repo=CountryTaxRepository(db),
         provider_repo=ProviderRepository(db),
     )
+
+
+def get_customer_jobs_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CustomerJobsService:
+    return CustomerJobsService(job_repo=JobRequestRepository(db))

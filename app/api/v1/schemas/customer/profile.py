@@ -1,4 +1,4 @@
-"""Customer profile schemas."""
+"""Customer profile request and response schemas."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
+from app.core.utils.phone import normalize_ethiopian_phone
 
 
 class CustomerOut(MobileApiSchema):
@@ -36,6 +37,8 @@ class CustomerOut(MobileApiSchema):
 class CustomerPatch(MobileApiSchema):
     """Allowlisted profile fields for update."""
 
+    model_config = ConfigDict(extra="forbid")
+
     first_name: str | None = None
     last_name: str | None = None
     user_name: str | None = None
@@ -49,6 +52,26 @@ class CustomerPatch(MobileApiSchema):
     address: Any | None = None
     slug: str | None = None
 
+    @field_validator("phone")
+    @classmethod
+    def _validate_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Phone number must not be empty.")
+        return normalize_ethiopian_phone(cleaned)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        if not cleaned:
+            raise ValueError("Email must not be empty.")
+        return cleaned
+
     @field_validator("fcm_token")
     @classmethod
     def _validate_fcm_token(cls, value: str | None) -> str | None:
@@ -58,9 +81,3 @@ class CustomerPatch(MobileApiSchema):
         if not cleaned:
             raise ValueError("FCM token must not be empty.")
         return cleaned
-
-
-class CustomerCreate(CustomerPatch):
-    first_name: str
-    last_name: str
-    phone: str

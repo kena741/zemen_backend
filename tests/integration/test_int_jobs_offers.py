@@ -1,16 +1,19 @@
 """Integration tests for Job Requests and Service Offers endpoints.
 
 Endpoints covered:
-  - Jobs:
-    - GET    /api/v1/jobs
-    - GET    /api/v1/jobs/open
-    - GET    /api/v1/jobs/my-bids
-    - POST   /api/v1/jobs
+  - Customer Jobs:
+    - GET    /api/v1/customers/me/jobs
+    - POST   /api/v1/customers/me/jobs
+    - GET    /api/v1/customers/me/jobs/{job_id}
+    - PATCH  /api/v1/customers/me/jobs/{job_id}
+    - POST   /api/v1/customers/me/jobs/{job_id}/close
+    - DELETE /api/v1/customers/me/jobs/{job_id}
+  - Provider Jobs:
+    - GET    /api/v1/providers/me/jobs/open
+    - GET    /api/v1/providers/me/jobs/bids
+    - POST   /api/v1/providers/me/jobs/{job_id}/bid
+  - Shared Jobs:
     - GET    /api/v1/jobs/{job_id}
-    - PATCH  /api/v1/jobs/{job_id}
-    - POST   /api/v1/jobs/{job_id}/bid
-    - POST   /api/v1/jobs/{job_id}/close
-    - DELETE /api/v1/jobs/{job_id}
   - Offers:
     - GET    /api/v1/offers
     - POST   /api/v1/offers
@@ -33,15 +36,20 @@ from httpx import AsyncClient
 
 @pytest.mark.asyncio
 async def test_list_jobs_unauthenticated_401(client: AsyncClient):
-    """GET /api/v1/jobs without auth returns 401."""
-    resp = await client.get("/api/v1/jobs")
-    assert resp.status_code == 401
+    """Job endpoints require authentication."""
+    assert (await client.get("/api/v1/customers/me/jobs")).status_code == 401
+    assert (await client.get("/api/v1/providers/me/jobs/open")).status_code == 401
+    assert (await client.get(f"/api/v1/jobs/{uuid.uuid4()}")).status_code == 401
 
 
 @pytest.mark.asyncio
-async def test_list_open_jobs_public_200(client: AsyncClient):
-    """GET /api/v1/jobs/open returns open jobs listing."""
-    resp = await client.get("/api/v1/jobs/open")
+async def test_list_open_jobs_provider_200(client: AsyncClient, seed_provider):
+    """GET /api/v1/providers/me/jobs/open returns open jobs listing for authenticated providers."""
+    _, _, _, p_token = await seed_provider()
+    resp = await client.get(
+        "/api/v1/providers/me/jobs/open",
+        headers={"Authorization": f"Bearer {p_token}"},
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert "items" in data
@@ -71,7 +79,7 @@ async def test_job_request_full_lifecycle(
         "serviceId": str(svc.id),
         "status": "accepted",
     }
-    resp = await client.post("/api/v1/jobs", json=create_payload, headers=c_headers)
+    resp = await client.post("/api/v1/customers/me/jobs", json=create_payload, headers=c_headers)
     assert resp.status_code == 201
     job_data = resp.json()
     job_id = job_data["id"]
@@ -79,40 +87,48 @@ async def test_job_request_full_lifecycle(
     assert job_data["customerId"] == str(cust.id)
 
     # 2. Customer lists their jobs
-    resp = await client.get("/api/v1/jobs?as=customer", headers=c_headers)
+    resp = await client.get("/api/v1/customers/me/jobs", headers=c_headers)
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert any(j["id"] == job_id for j in items)
 
-    # 3. Retrieve by ID
+    # 3. Retrieve by ID (customer-scoped and shared)
+    resp = await client.get(f"/api/v1/customers/me/jobs/{job_id}", headers=c_headers)
+    assert resp.status_code == 200
+    assert resp.json()["id"] == job_id
+
     resp = await client.get(f"/api/v1/jobs/{job_id}", headers=c_headers)
     assert resp.status_code == 200
     assert resp.json()["id"] == job_id
 
     # 4. Patch job
     patch_payload = {"title": "Updated: Need urgent wall repainting", "price": "4000"}
-    resp = await client.patch(f"/api/v1/jobs/{job_id}", json=patch_payload, headers=c_headers)
+    resp = await client.patch(
+        f"/api/v1/customers/me/jobs/{job_id}", json=patch_payload, headers=c_headers
+    )
     assert resp.status_code == 200
     assert resp.json()["title"] == "Updated: Need urgent wall repainting"
 
     # 5. Provider bids on the job
     bid_payload = {"bidPrice": "3800", "message": "I can do this tomorrow with premium paint!"}
-    resp = await client.post(f"/api/v1/jobs/{job_id}/bid", json=bid_payload, headers=p_headers)
+    resp = await client.post(
+        f"/api/v1/providers/me/jobs/{job_id}/bid", json=bid_payload, headers=p_headers
+    )
     assert resp.status_code == 200
     bidded_job = resp.json()
     assert len(bidded_job["bidList"]) > 0
 
-    # 6. Provider lists my-bids
-    resp = await client.get("/api/v1/jobs/my-bids", headers=p_headers)
+    # 6. Provider lists bids
+    resp = await client.get("/api/v1/providers/me/jobs/bids", headers=p_headers)
     assert resp.status_code == 200
-    assert any(j["id"] == job_id for j in resp.json())
+    assert any(j["id"] == job_id for j in resp.json()["items"])
 
     # 7. Customer closes the job
-    resp = await client.post(f"/api/v1/jobs/{job_id}/close", headers=c_headers)
+    resp = await client.post(f"/api/v1/customers/me/jobs/{job_id}/close", headers=c_headers)
     assert resp.status_code == 200
 
     # 8. Customer deletes the job
-    resp = await client.delete(f"/api/v1/jobs/{job_id}", headers=c_headers)
+    resp = await client.delete(f"/api/v1/customers/me/jobs/{job_id}", headers=c_headers)
     assert resp.status_code == 204
 
 

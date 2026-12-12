@@ -6,8 +6,12 @@ from app.api.v1.schemas.customer.bookings import (
     CustomerBookingCreate,
     PayBookingWalletBody,
 )
+from app.api.v1.schemas.customer.jobs import (
+    CustomerJobCreate,
+    CustomerJobPatch,
+    JobRequestOut,
+)
 from app.api.v1.schemas.customer.profile import (
-    CustomerCreate,
     CustomerOut,
     CustomerPatch,
 )
@@ -22,9 +26,11 @@ __all__ = [
     "BookingOut",
     "CancelBookingBody",
     "CustomerBookingCreate",
-    "CustomerCreate",
+    "CustomerJobCreate",
+    "CustomerJobPatch",
     "CustomerOut",
     "CustomerPatch",
+    "JobRequestOut",
     "PayBookingWalletBody",
     "SavedServiceDetailOut",
     "SavedServiceDetailWrite",

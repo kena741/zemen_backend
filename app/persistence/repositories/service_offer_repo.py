@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select, update
 
 from app.domain.offer import ServiceOfferDomain
 from app.persistence.repositories.base import BaseRepository
@@ -40,6 +40,11 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
         except ValueError:
             return None
 
+    @staticmethod
+    def _join_name(first: str | None, last: str | None) -> str | None:
+        full = f"{first or ''} {last or ''}".strip()
+        return full or None
+
     def to_domain(
         self,
         entity: ServiceOffer,
@@ -67,6 +72,36 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
             provider_name=provider_name,
         )
 
+    def _enriched_query(self):
+        return (
+            select(
+                ServiceOffer,
+                Service.service_name,
+                Customer.first_name,
+                Customer.last_name,
+                Provider.first_name,
+                Provider.last_name,
+            )
+            .outerjoin(Service, ServiceOffer.service_id == Service.id)
+            .outerjoin(Customer, ServiceOffer.customer_id == Customer.id)
+            .outerjoin(Provider, ServiceOffer.provider_id == Provider.id)
+        )
+
+    def _row_to_domain(self, row: Any) -> ServiceOfferDomain:
+        entity, s_name, c_first, c_last, p_first, p_last = row
+        return self.to_domain(
+            entity,
+            service_name=s_name,
+            customer_name=self._join_name(c_first, c_last),
+            provider_name=self._join_name(p_first, p_last),
+        )
+
+    async def get_by_id_for_update(self, offer_id: UUID) -> ServiceOfferDomain | None:
+        stmt = select(ServiceOffer).where(ServiceOffer.id == offer_id).with_for_update()
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
     async def create_offer(self, data: dict[str, Any]) -> ServiceOfferDomain:
         offer_id = data.get("id") or uuid4()
         now = datetime.now(timezone.utc)
@@ -87,31 +122,29 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
             service_description=data.get("service_description"),
         )
         self.session.add(entity)
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(entity)
-        return self.to_domain(entity)
+        return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def get_by_id_enriched(self, offer_id: UUID) -> ServiceOfferDomain | None:
-        stmt = select(ServiceOffer).where(ServiceOffer.id == offer_id)
+        stmt = self._enriched_query().where(ServiceOffer.id == offer_id)
         res = await self.session.execute(stmt)
-        entity = res.scalar_one_or_none()
-        if not entity:
-            return None
-        return self.to_domain(entity)
+        row = res.first()
+        return self._row_to_domain(row) if row else None
 
     async def get_by_booking_id(self, booking_id: str | UUID) -> ServiceOfferDomain | None:
         booking_uuid = self._coerce_uuid(booking_id)
         if booking_uuid is None:
             return None
         stmt = (
-            select(ServiceOffer)
+            self._enriched_query()
             .where(ServiceOffer.booking_id == booking_uuid)
             .order_by(ServiceOffer.created_at.asc())
             .limit(1)
         )
         res = await self.session.execute(stmt)
-        entity = res.scalar_one_or_none()
-        return self.to_domain(entity) if entity else None
+        row = res.first()
+        return self._row_to_domain(row) if row else None
 
     async def has_pending_offer(
         self, service_id: str | UUID, customer_id: str | UUID, provider_id: str | UUID
@@ -138,14 +171,14 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
         if c_uuid is None:
             return []
         stmt = (
-            select(ServiceOffer)
+            self._enriched_query()
             .where(ServiceOffer.customer_id == c_uuid)
             .order_by(ServiceOffer.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
         res = await self.session.execute(stmt)
-        return [self.to_domain(o) for o in res.scalars().all()]
+        return [self._row_to_domain(row) for row in res.all()]
 
     async def list_for_provider(
         self, provider_id: str | UUID, limit: int = 50, offset: int = 0
@@ -154,14 +187,14 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
         if p_uuid is None:
             return []
         stmt = (
-            select(ServiceOffer)
+            self._enriched_query()
             .where(ServiceOffer.provider_id == p_uuid)
             .order_by(ServiceOffer.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
         res = await self.session.execute(stmt)
-        return [self.to_domain(o) for o in res.scalars().all()]
+        return [self._row_to_domain(row) for row in res.all()]
 
     async def update_status(self, offer_id: UUID, status: str) -> ServiceOfferDomain | None:
         now = datetime.now(timezone.utc)
@@ -172,9 +205,11 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
             .returning(ServiceOffer)
         )
         res = await self.session.execute(stmt)
-        await self.session.commit()
+        await self.session.flush()
         entity = res.scalar_one_or_none()
-        return self.to_domain(entity) if entity else None
+        if not entity:
+            return None
+        return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def attach_booking(self, offer_id: UUID, booking_id: str | UUID) -> ServiceOfferDomain | None:
         booking_uuid = self._coerce_uuid(booking_id)
@@ -188,7 +223,8 @@ class ServiceOfferRepository(BaseRepository[ServiceOffer, ServiceOfferDomain]):
             .returning(ServiceOffer)
         )
         res = await self.session.execute(stmt)
-        await self.session.commit()
+        await self.session.flush()
         entity = res.scalar_one_or_none()
-        return self.to_domain(entity) if entity else None
-
+        if not entity:
+            return None
+        return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)

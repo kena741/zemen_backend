@@ -12,6 +12,8 @@ from app.core.services.provider import (
     ProviderCompanyService,
     ProviderDocumentService,
     ProviderHandymenService,
+    ProviderJobsService,
+    ProviderOffersService,
     ProviderPaymentMethodsService,
     ProviderProfileService,
     ProviderServiceManagementService,
@@ -19,6 +21,7 @@ from app.core.services.provider import (
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.handyman_repo import HandymanRepository
+from app.persistence.repositories.job_request_repo import JobRequestRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
 from app.persistence.repositories.provider_company_repo import ProviderCompanyRepository
 from app.persistence.repositories.provider_document_request_repo import (
@@ -28,6 +31,7 @@ from app.persistence.repositories.provider_payment_method_repo import (
     ProviderPaymentMethodRepository,
 )
 from app.persistence.repositories.provider_repo import ProviderRepository
+from app.persistence.repositories.service_offer_repo import ServiceOfferRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
@@ -86,4 +90,19 @@ def get_provider_payment_methods_service(
 ) -> ProviderPaymentMethodsService:
     return ProviderPaymentMethodsService(
         payment_method_repo=ProviderPaymentMethodRepository(db)
+    )
+
+
+def get_provider_jobs_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderJobsService:
+    return ProviderJobsService(job_repo=JobRequestRepository(db))
+
+
+def get_provider_offers_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderOffersService:
+    return ProviderOffersService(
+        offer_repo=ServiceOfferRepository(db),
+        booking_repo=MobileBookingRepository(db),
     )

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Text, cast, delete, func, select, update
 
 from app.domain.crm import JobRequestDomain
 from app.persistence.repositories.base import BaseRepository
@@ -65,6 +65,71 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             customer_display_name=name,
             customer_display_phone=c_phone,
         )
+
+    async def create_job(self, payload: dict[str, Any]) -> JobRequestDomain:
+        def _to_uuid(val: Any) -> UUID | None:
+            if not val:
+                return None
+            return val if isinstance(val, UUID) else UUID(str(val))
+
+        def _to_dt(val: Any) -> datetime | None:
+            if not val:
+                return None
+            if isinstance(val, datetime):
+                return val
+            if isinstance(val, str):
+                return datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return None
+
+        now = datetime.now(timezone.utc)
+        entity = JobRequest(
+            id=str(payload["id"]),
+            created_at=_to_dt(payload.get("created_at") or payload.get("createdAt")) or now,
+            title=payload.get("title"),
+            description=payload.get("description"),
+            price=str(payload.get("price")) if payload.get("price") is not None else None,
+            status=payload.get("status", "accepted"),
+            accepted=bool(payload.get("accepted", False)),
+            is_paid=bool(payload.get("is_paid", False)),
+            bid_list=payload.get("bid_list") or payload.get("bidList") or [],
+            bid_price=str(payload.get("bid_price") or payload.get("bidPrice") or "0"),
+            customer_id=_to_uuid(payload.get("customer_id") or payload.get("customerId")),
+            provider_id=_to_uuid(payload.get("provider_id") or payload.get("providerId")),
+            handyman_id=str(payload.get("handyman_id") or payload.get("handymanId") or ""),
+            service_id=_to_uuid(payload.get("service_id") or payload.get("serviceId")),
+            service_model_list=payload.get("service_model_list") or payload.get("serviceModelList") or [],
+        )
+        self.session.add(entity)
+        await self.session.flush()
+        await self.session.refresh(entity)
+        return self.to_domain(entity)
+
+    async def update_job_fields(self, job_id: str, values: dict[str, Any]) -> JobRequestDomain | None:
+        clean = {k: v for k, v in values.items() if hasattr(JobRequest, k) and v is not None}
+        if not clean:
+            return await self.get_by_id(job_id)
+        stmt = (
+            update(JobRequest)
+            .where(JobRequest.id == job_id)
+            .values(**clean)
+            .returning(JobRequest)
+        )
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
+    async def close_job(self, job_id: str) -> JobRequestDomain | None:
+        stmt = (
+            update(JobRequest)
+            .where(JobRequest.id == job_id)
+            .values(status="rejected", accepted=False)
+            .returning(JobRequest)
+        )
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
 
     async def upsert_job_request(self, payload: dict[str, Any]) -> JobRequestDomain:
         job_id = str(payload.get("id") or "")
@@ -129,7 +194,7 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
                     else:
                         setattr(entity, norm_k, v)
 
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(entity)
         return self.to_domain(entity)
 
@@ -156,7 +221,8 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             )
             .outerjoin(Customer, JobRequest.customer_id == Customer.id)
             .where(
-                (JobRequest.accepted.is_(False) | JobRequest.accepted.is_(None))
+                (JobRequest.accepted.is_(False) | JobRequest.accepted.is_(None)),
+                (JobRequest.status.is_(None) | (cast(JobRequest.status, Text) != "rejected")),
             )
             .order_by(JobRequest.created_at.desc())
             .limit(limit)
@@ -169,8 +235,14 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             items.append(self.to_domain(jr, customer_display_name=name, customer_display_phone=c_phone))
         return items
 
-    async def list_provider_bids(self, provider_id: UUID) -> list[JobRequestDomain]:
-        stmt = select(JobRequest).order_by(JobRequest.created_at.desc()).limit(200)
+    async def list_provider_bids(
+        self, provider_id: UUID, limit: int = 50, offset: int = 0
+    ) -> list[JobRequestDomain]:
+        stmt = (
+            select(JobRequest)
+            .where(JobRequest.bid_list.is_not(None))
+            .order_by(JobRequest.created_at.desc())
+        )
         res = await self.session.execute(stmt)
         matching: list[JobRequestDomain] = []
         p_str = str(provider_id)
@@ -178,7 +250,7 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             bids = jr.bid_list or []
             if any(isinstance(b, dict) and str(b.get("providerId") or b.get("provider_id")) == p_str for b in bids):
                 matching.append(self.to_domain(jr))
-        return matching
+        return matching[offset : offset + limit]
 
     async def add_bid(self, job_id: str, bid: dict[str, Any]) -> JobRequestDomain | None:
         stmt = select(JobRequest).where(JobRequest.id == job_id)
@@ -200,14 +272,14 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             current_bids.append(bid)
 
         entity.bid_list = current_bids
-        await self.session.commit()
+        await self.session.flush()
         await self.session.refresh(entity)
         return self.to_domain(entity)
 
     async def mark_as_paid(self, job_id: str) -> bool:
         stmt = update(JobRequest).where(JobRequest.id == job_id).values(is_paid=True)
         res = await self.session.execute(stmt)
-        await self.session.commit()
+        await self.session.flush()
         return bool(res.rowcount and res.rowcount > 0)
 
     async def delete_job_by_customer(self, job_id: str, customer_id: UUID) -> bool:
@@ -216,7 +288,7 @@ class JobRequestRepository(BaseRepository[JobRequest, JobRequestDomain]):
             JobRequest.customer_id == customer_id,
         )
         res = await self.session.execute(stmt)
-        await self.session.commit()
+        await self.session.flush()
         return bool(res.rowcount and res.rowcount > 0)
 
     async def list_all_enriched(self) -> list[JobRequestDomain]:

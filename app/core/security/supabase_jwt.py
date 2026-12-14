@@ -47,6 +47,7 @@ def decode_supabase_token(token: str) -> dict[str, Any]:
             algorithms=["ES256", "RS256"],
             audience=audience,
             issuer=issuer,
+            leeway=10,
             options=options,
         )
 
@@ -59,6 +60,7 @@ def decode_supabase_token(token: str) -> dict[str, Any]:
         algorithms=["HS256"],
         audience=audience,
         issuer=issuer,
+        leeway=10,
         options=options,
     )
 

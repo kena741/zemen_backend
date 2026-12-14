@@ -136,7 +136,9 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             provider=provider,
         )
 
-    async def upsert_booking(self, payload: dict[str, Any]) -> BookingDomain:
+    async def upsert_booking(
+        self, payload: dict[str, Any], *, commit: bool = True
+    ) -> BookingDomain:
         booking_id = payload.get("id")
         if not booking_id:
             booking_id = uuid4()
@@ -227,7 +229,10 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                     else:
                         setattr(entity, key, val)
 
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
         return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def list_for_customer(

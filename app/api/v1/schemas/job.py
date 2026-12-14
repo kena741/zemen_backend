@@ -1,4 +1,4 @@
-"""Pydantic schemas for Custom Job Requests and Provider Bidding."""
+"""Shared and base schemas for custom job requests."""
 
 from __future__ import annotations
 
@@ -32,38 +32,4 @@ class JobRequestOut(MobileApiSchema):
     customer_display_phone: str | None = Field(default=None, serialization_alias="customerDisplayPhone")
 
 
-class JobRequestCreate(MobileApiSchema):
-    id: str | None = None
-    created_at: datetime | str | None = Field(default=None, alias="createdAt")
-    accepted: bool | None = False
-    status: FeatureRequestStatus | None = "accepted"
-    is_paid: bool | None = Field(default=False, alias="isPaid")
-    bid_list: list[Any] = Field(default_factory=list, alias="bidList")
-    bid_price: str | None = Field(default="0", alias="bidPrice")
-    customer_id: UUID | None = Field(default=None, alias="customerId")
-    provider_id: UUID | None = Field(default=None, alias="providerId")
-    description: str | None = None
-    handyman_id: str | None = Field(default=None, alias="handymanId")
-    price: str | None = None
-    service_id: UUID | None = Field(default=None, alias="serviceId")
-    title: str | None = None
-    service_model_list: list[Any] = Field(default_factory=list, alias="serviceModelList")
-
-
-# Backward compatibility aliases
-JobCreate = JobRequestCreate
-
-
-class JobPatch(MobileApiSchema):
-    title: str | None = None
-    description: str | None = None
-    price: str | None = None
-
-
-class JobBidCreate(MobileApiSchema):
-    bid_price: str = Field(alias="bidPrice")
-    message: str | None = None
-    note: str | None = None
-
-
-JobBidBody = JobBidCreate
+__all__ = ["JobRequestOut"]

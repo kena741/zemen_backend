@@ -842,7 +842,7 @@ async def _step5_custom_offer_flow(
 ) -> None:
     """Custom-offer service: offer (1250) -> provider accept -> live Chapa pay & verify."""
     offer_resp = await client.post(
-        "/api/v1/offers",
+        "/api/v1/customers/me/offers",
         headers=env.customer.headers,
         json={
             "serviceId": str(env.custom_service_id),
@@ -857,7 +857,9 @@ async def _step5_custom_offer_flow(
     assert offer_resp.status_code == 201, offer_resp.text
     offer_id = UUID(offer_resp.json()["id"])
 
-    accept_resp = await client.post(f"/api/v1/offers/{offer_id}/accept", headers=env.provider.headers)
+    accept_resp = await client.post(
+        f"/api/v1/providers/me/offers/{offer_id}/accept", headers=env.provider.headers
+    )
     assert accept_resp.status_code == 200, accept_resp.text
     booking_id = UUID(accept_resp.json()["bookingId"])
 

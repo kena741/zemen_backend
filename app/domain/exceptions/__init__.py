@@ -15,6 +15,28 @@ from app.domain.exceptions.base import (
     StateTransitionError,
     ValidationError,
 )
+from app.domain.exceptions.customer import (
+    CustomerEmailConflictError,
+    CustomerNotFoundError,
+    CustomerPhoneConflictError,
+    CustomerUpdateValidationError,
+    InvalidCustomerEmailError,
+    InvalidCustomerFcmTokenError,
+    InvalidCustomerPhoneError,
+)
+from app.domain.exceptions.job import (
+    JobRequestNotFoundError,
+    JobRequestPermissionError,
+    JobRequestStateError,
+    JobRequestValidationError,
+)
+from app.domain.exceptions.offer import (
+    ServiceOfferConflictError,
+    ServiceOfferNotFoundError,
+    ServiceOfferPermissionError,
+    ServiceOfferStateError,
+    ServiceOfferValidationError,
+)
 from app.domain.exceptions.provider import (
     CompanyAlreadyExistsError,
     CompanyNotFoundError,
@@ -43,6 +65,10 @@ __all__ = [
     "CompanyAlreadyExistsError",
     "CompanyNotFoundError",
     "CompanyValidationError",
+    "CustomerEmailConflictError",
+    "CustomerNotFoundError",
+    "CustomerPhoneConflictError",
+    "CustomerUpdateValidationError",
     "DocumentDeliveryNotFoundError",
     "DocumentDeliveryValidationError",
     "DocumentRequestNotFoundError",
@@ -53,7 +79,14 @@ __all__ = [
     "HandymanNotFoundError",
     "HandymanValidationError",
     "InvalidCredentialsError",
+    "InvalidCustomerEmailError",
+    "InvalidCustomerFcmTokenError",
+    "InvalidCustomerPhoneError",
     "InvalidFcmTokenError",
+    "JobRequestNotFoundError",
+    "JobRequestPermissionError",
+    "JobRequestStateError",
+    "JobRequestValidationError",
     "InvalidOtpError",
     "InvalidProviderPhoneError",
     "InvalidRefreshTokenError",
@@ -68,6 +101,11 @@ __all__ = [
     "ProviderPhoneConflictError",
     "ProviderUpdateValidationError",
     "RoleMismatchError",
+    "ServiceOfferConflictError",
+    "ServiceOfferNotFoundError",
+    "ServiceOfferPermissionError",
+    "ServiceOfferStateError",
+    "ServiceOfferValidationError",
     "StateTransitionError",
     "ValidationError",
 ]

@@ -106,6 +106,8 @@ class CustomerRepository(BaseRepository[Customer, CustomerDomain]):
         if "phone" in clean:
             from app.core.utils.phone import normalize_ethiopian_phone
             clean["phone"] = normalize_ethiopian_phone(clean["phone"])
+        if "email" in clean:
+            clean["email"] = str(clean["email"]).lower().strip()
         clean["updated_at"] = datetime.now(timezone.utc)
         stmt = (
             update(self.model)
@@ -123,6 +125,18 @@ class CustomerRepository(BaseRepository[Customer, CustomerDomain]):
         from app.core.utils.phone import get_phone_search_variants
         variants = get_phone_search_variants(phone)
         stmt = select(func.count(self.model.id)).where(self.model.phone.in_(variants))
+        if exclude_id is not None:
+            stmt = stmt.where(self.model.id != exclude_id)
+        res = await self.session.execute(stmt)
+        count = res.scalar_one() or 0
+        return int(count) > 0
+
+    async def is_email_registered(self, email: str, exclude_id: UUID | None = None) -> bool:
+        cleaned = email.lower().strip()
+        stmt = select(func.count(self.model.id)).where(
+            func.lower(self.model.email) == cleaned,
+            self.model.archived_at.is_(None),
+        )
         if exclude_id is not None:
             stmt = stmt.where(self.model.id != exclude_id)
         res = await self.session.execute(stmt)

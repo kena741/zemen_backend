@@ -30,6 +30,7 @@ from app.api.v1.schemas.provider.jobs import (
     JobBidCreate,
     JobRequestOut,
 )
+from app.api.v1.schemas.provider.offers import ServiceOfferOut
 from app.api.v1.schemas.provider.payment_methods import (
     PaymentMethodOut,
     PaymentMethodPatch,
@@ -72,6 +73,7 @@ __all__ = [
     "RejectBookingBody",
     "ServiceCreate",
     "ServiceDeleteResult",
+    "ServiceOfferOut",
     "ServiceOut",
     "ServicePatch",
     "ServiceProofBody",

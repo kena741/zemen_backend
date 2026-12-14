@@ -13,6 +13,7 @@ from app.core.services.provider import (
     ProviderDocumentService,
     ProviderHandymenService,
     ProviderJobsService,
+    ProviderOffersService,
     ProviderPaymentMethodsService,
     ProviderProfileService,
     ProviderServiceManagementService,
@@ -30,6 +31,7 @@ from app.persistence.repositories.provider_payment_method_repo import (
     ProviderPaymentMethodRepository,
 )
 from app.persistence.repositories.provider_repo import ProviderRepository
+from app.persistence.repositories.service_offer_repo import ServiceOfferRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.verify_document_repo import VerifyDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
@@ -95,3 +97,12 @@ def get_provider_jobs_service(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ProviderJobsService:
     return ProviderJobsService(job_repo=JobRequestRepository(db))
+
+
+def get_provider_offers_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ProviderOffersService:
+    return ProviderOffersService(
+        offer_repo=ServiceOfferRepository(db),
+        booking_repo=MobileBookingRepository(db),
+    )

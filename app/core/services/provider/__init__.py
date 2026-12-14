@@ -7,6 +7,7 @@ from app.core.services.provider.payment_methods_service import ProviderPaymentMe
 from app.core.services.provider.profile_service import ProviderProfileService
 from app.core.services.provider.provider_bookings_service import ProviderBookingsService
 from app.core.services.provider.provider_jobs_service import ProviderJobsService
+from app.core.services.provider.provider_offers_service import ProviderOffersService
 from app.core.services.provider.provider_services_service import ProviderServiceManagementService
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     "ProviderDocumentService",
     "ProviderHandymenService",
     "ProviderJobsService",
+    "ProviderOffersService",
     "ProviderPaymentMethodsService",
     "ProviderProfileService",
     "ProviderServiceManagementService",

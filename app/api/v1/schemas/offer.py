@@ -1,4 +1,4 @@
-"""Pydantic schemas for Custom Service Offers."""
+"""Shared Pydantic schemas for Custom Service Offers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, field_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
 
@@ -31,21 +31,24 @@ class ServiceOfferOut(MobileApiSchema):
     provider_name: str | None = Field(default=None, serialization_alias="providerName")
 
 
-class ServiceOfferCreate(MobileApiSchema):
-    service_id: str = Field(alias="serviceId")
-    provider_id: str = Field(alias="providerId")
-    offered_price: float = Field(alias="offeredPrice")
-    message: str | None = None
-    booking_date: datetime | str | None = Field(default=None, alias="bookingDate")
-    booking_address: dict[str, Any] = Field(alias="bookingAddress")
-    service_description: str = Field(alias="serviceDescription")
-
-
-OfferCreate = ServiceOfferCreate
-
-
 class AttachOfferBookingBody(MobileApiSchema):
+    model_config = ConfigDict(extra="forbid")
+
     booking_id: str = Field(alias="bookingId")
+
+    @field_validator("booking_id")
+    @classmethod
+    def _validate_booking_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("bookingId must not be empty.")
+        return str(UUID(cleaned))
 
 
 AttachBookingBody = AttachOfferBookingBody
+
+__all__ = [
+    "AttachBookingBody",
+    "AttachOfferBookingBody",
+    "ServiceOfferOut",
+]

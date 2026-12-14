@@ -14,12 +14,19 @@ Endpoints covered:
     - POST   /api/v1/providers/me/jobs/{job_id}/bid
   - Shared Jobs:
     - GET    /api/v1/jobs/{job_id}
-  - Offers:
-    - GET    /api/v1/offers
-    - POST   /api/v1/offers
+  - Customer Offers:
+    - GET    /api/v1/customers/me/offers
+    - POST   /api/v1/customers/me/offers
+    - GET    /api/v1/customers/me/offers/{offer_id}
+    - POST   /api/v1/customers/me/offers/{offer_id}/cancel
+  - Provider Offers:
+    - GET    /api/v1/providers/me/offers
+    - GET    /api/v1/providers/me/offers/{offer_id}
+    - POST   /api/v1/providers/me/offers/{offer_id}/accept
+    - POST   /api/v1/providers/me/offers/{offer_id}/reject
+  - Shared Offers:
     - GET    /api/v1/offers/{offer_id}
-    - POST   /api/v1/offers/{offer_id}/cancel
-    - POST   /api/v1/offers/{offer_id}/reject
+    - GET    /api/v1/offers/by-booking/{booking_id}
 """
 
 from __future__ import annotations
@@ -139,9 +146,11 @@ async def test_job_request_full_lifecycle(
 
 @pytest.mark.asyncio
 async def test_list_offers_unauthenticated_401(client: AsyncClient):
-    """GET /api/v1/offers without auth returns 401."""
-    resp = await client.get("/api/v1/offers")
-    assert resp.status_code == 401
+    """Offer endpoints require authentication."""
+    assert (await client.get("/api/v1/customers/me/offers")).status_code == 401
+    assert (await client.get("/api/v1/providers/me/offers")).status_code == 401
+    assert (await client.get(f"/api/v1/offers/{uuid.uuid4()}")).status_code == 401
+    assert (await client.get(f"/api/v1/offers/by-booking/{uuid.uuid4()}")).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -168,7 +177,7 @@ async def test_offer_customer_cancel_flow(
     }
 
     # 1. Customer creates an offer
-    resp = await client.post("/api/v1/offers", json=payload, headers=c_headers)
+    resp = await client.post("/api/v1/customers/me/offers", json=payload, headers=c_headers)
     assert resp.status_code == 201
     offer_data = resp.json()
     offer_id = offer_data["id"]
@@ -176,18 +185,24 @@ async def test_offer_customer_cancel_flow(
     assert offer_data["status"] == "pending"
 
     # 2. Customer lists offers
-    resp = await client.get("/api/v1/offers?as=customer", headers=c_headers)
+    resp = await client.get("/api/v1/customers/me/offers", headers=c_headers)
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert any(o["id"] == offer_id for o in items)
 
-    # 3. Retrieve offer by ID
+    # 3. Retrieve offer by ID (customer-scoped and shared)
+    resp = await client.get(f"/api/v1/customers/me/offers/{offer_id}", headers=c_headers)
+    assert resp.status_code == 200
+    assert resp.json()["id"] == offer_id
+
     resp = await client.get(f"/api/v1/offers/{offer_id}", headers=c_headers)
     assert resp.status_code == 200
     assert resp.json()["id"] == offer_id
 
     # 4. Customer cancels the offer
-    resp = await client.post(f"/api/v1/offers/{offer_id}/cancel", headers=c_headers)
+    resp = await client.post(
+        f"/api/v1/customers/me/offers/{offer_id}/cancel", headers=c_headers
+    )
     assert resp.status_code == 200
     assert resp.json()["status"] == "cancelled"
 
@@ -199,7 +214,7 @@ async def test_offer_provider_reject_flow(
     seed_provider,
     seed_service,
 ):
-    """Customer creates an offer, provider rejects it."""
+    """Customer creates an offer, provider views and rejects it."""
     cust, _, _, c_token = await seed_customer()
     prov, _, _, p_token = await seed_provider()
     c_headers = {"Authorization": f"Bearer {c_token}"}
@@ -216,11 +231,22 @@ async def test_offer_provider_reject_flow(
         "bookingAddress": {"city": "Addis Ababa", "address": "Sarbet"},
     }
 
-    resp = await client.post("/api/v1/offers", json=payload, headers=c_headers)
+    resp = await client.post("/api/v1/customers/me/offers", json=payload, headers=c_headers)
     assert resp.status_code == 201
     offer_id = resp.json()["id"]
 
+    # Provider lists & gets offer
+    list_resp = await client.get("/api/v1/providers/me/offers", headers=p_headers)
+    assert list_resp.status_code == 200
+    assert any(o["id"] == offer_id for o in list_resp.json()["items"])
+
+    get_resp = await client.get(f"/api/v1/providers/me/offers/{offer_id}", headers=p_headers)
+    assert get_resp.status_code == 200
+    assert get_resp.json()["id"] == offer_id
+
     # Provider rejects
-    resp = await client.post(f"/api/v1/offers/{offer_id}/reject", headers=p_headers)
+    resp = await client.post(
+        f"/api/v1/providers/me/offers/{offer_id}/reject", headers=p_headers
+    )
     assert resp.status_code == 200
     assert resp.json()["status"] == "rejected"

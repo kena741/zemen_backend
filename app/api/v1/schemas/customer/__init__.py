@@ -11,6 +11,10 @@ from app.api.v1.schemas.customer.jobs import (
     CustomerJobPatch,
     JobRequestOut,
 )
+from app.api.v1.schemas.customer.offers import (
+    CustomerOfferCreate,
+    ServiceOfferOut,
+)
 from app.api.v1.schemas.customer.profile import (
     CustomerOut,
     CustomerPatch,
@@ -28,6 +32,7 @@ __all__ = [
     "CustomerBookingCreate",
     "CustomerJobCreate",
     "CustomerJobPatch",
+    "CustomerOfferCreate",
     "CustomerOut",
     "CustomerPatch",
     "JobRequestOut",
@@ -36,4 +41,5 @@ __all__ = [
     "SavedServiceDetailWrite",
     "SavedServicesOut",
     "SavedServicesWrite",
+    "ServiceOfferOut",
 ]

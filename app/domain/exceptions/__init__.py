@@ -30,6 +30,13 @@ from app.domain.exceptions.job import (
     JobRequestStateError,
     JobRequestValidationError,
 )
+from app.domain.exceptions.offer import (
+    ServiceOfferConflictError,
+    ServiceOfferNotFoundError,
+    ServiceOfferPermissionError,
+    ServiceOfferStateError,
+    ServiceOfferValidationError,
+)
 from app.domain.exceptions.provider import (
     CompanyAlreadyExistsError,
     CompanyNotFoundError,
@@ -94,6 +101,11 @@ __all__ = [
     "ProviderPhoneConflictError",
     "ProviderUpdateValidationError",
     "RoleMismatchError",
+    "ServiceOfferConflictError",
+    "ServiceOfferNotFoundError",
+    "ServiceOfferPermissionError",
+    "ServiceOfferStateError",
+    "ServiceOfferValidationError",
     "StateTransitionError",
     "ValidationError",
 ]

@@ -132,6 +132,44 @@ async def test_completion_with_otp_verification(lifecycle_service, mock_booking_
 
 
 @pytest.mark.asyncio
+async def test_customer_complete_booking_skips_otp_and_preserves_payment_flags(
+    lifecycle_service, mock_booking_repo
+):
+    booking_id = uuid4()
+    cust_id = uuid4()
+
+    booking = BookingDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=cust_id,
+        status="on_going",
+        otp="123456",
+    )
+    mock_booking_repo.get_by_id.return_value = booking
+    mock_booking_repo.update_booking_fields.return_value = BookingDomain(
+        id=booking_id,
+        provider_id=booking.provider_id,
+        customer_id=cust_id,
+        status="completed",
+        payment_completed=False,
+    )
+
+    res = await lifecycle_service.transition_status(
+        booking_id=booking_id,
+        actor_role="customer",
+        actor_id=cust_id,
+        new_status="completed",
+    )
+    assert res.status == "completed"
+    sent_id, sent_updates = mock_booking_repo.update_booking_fields.call_args[0]
+    assert sent_id == booking_id
+    assert sent_updates["status"] == "completed"
+    assert "end_time" in sent_updates
+    assert "payment_completed" not in sent_updates
+    assert "payment_status" not in sent_updates
+
+
+@pytest.mark.asyncio
 async def test_assign_handyman(lifecycle_service, mock_booking_repo, mock_handyman_repo):
     booking_id = uuid4()
     prov_id = uuid4()

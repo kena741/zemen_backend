@@ -33,7 +33,12 @@ from app.persistence.repositories.tax_repo import CountryTaxRepository
 
 CUSTOMER_TRANSITIONS = {
     "pending": {"cancelled"},
-    "accepted": {"cancelled"},
+    "accepted": {"cancelled", "completed"},
+    "on_going": {"completed"},
+    "on_the_way": {"completed"},
+    "in_progress": {"completed"},
+    "hold": {"completed"},
+    "pending_approval": {"completed"},
 }
 
 
@@ -221,11 +226,11 @@ class CustomerBookingsService:
         )
         return await self.booking_repo.upsert_booking(booking_data)
 
-    async def cancel_booking(
+    async def _get_owned_booking_for_transition(
         self,
         customer_id: UUID,
         booking_id: UUID,
-        reason: str | None = None,
+        target_status: str,
     ) -> BookingDomain:
         booking = await self.booking_repo.get_by_id(booking_id)
         if not booking:
@@ -235,12 +240,23 @@ class CustomerBookingsService:
 
         current_status = (booking.status or "pending").lower().strip()
         allowed = CUSTOMER_TRANSITIONS.get(current_status, set())
-        if "cancelled" not in allowed:
+        if target_status not in allowed:
             raise StateTransitionError(
                 current_status,
-                "cancelled",
-                f"Customer is not allowed to transition booking from '{current_status}' to 'cancelled'.",
+                target_status,
+                f"Customer is not allowed to transition booking from '{current_status}' to '{target_status}'.",
             )
+        return booking
+
+    async def cancel_booking(
+        self,
+        customer_id: UUID,
+        booking_id: UUID,
+        reason: str | None = None,
+    ) -> BookingDomain:
+        booking = await self._get_owned_booking_for_transition(
+            customer_id, booking_id, "cancelled"
+        )
 
         updates: dict[str, Any] = {"status": "cancelled"}
         if reason:
@@ -255,6 +271,24 @@ class CustomerBookingsService:
             customer_id=customer_id,
             service_id=booking.service_id,
         )
+        return updated
+
+    async def complete_booking(
+        self,
+        customer_id: UUID,
+        booking_id: UUID,
+    ) -> BookingDomain:
+        """Mark a customer-owned active booking as completed without altering payment flags."""
+        await self._get_owned_booking_for_transition(
+            customer_id, booking_id, "completed"
+        )
+
+        updated = await self.booking_repo.update_booking_fields(
+            booking_id,
+            {"status": "completed", "end_time": datetime.now(timezone.utc)},
+        )
+        if not updated:
+            raise EntityNotFoundError("Booking", booking_id)
         return updated
 
     async def delete_unpaid_pending(self, customer_id: UUID, booking_id: UUID) -> None:

@@ -318,6 +318,42 @@ class TestCustomerBookingsService:
             await svc.cancel_booking(cid, bid)
 
     @pytest.mark.asyncio
+    async def test_complete_booking_transitions_active_statuses_and_guards_state(self, repos):
+        booking_repo, service_repo, coupon_repo, tax_repo, provider_repo = repos
+        cid, bid = uuid4(), uuid4()
+        svc = CustomerBookingsService(
+            booking_repo, service_repo, coupon_repo, tax_repo, provider_repo
+        )
+
+        for allowed_status in ("accepted", "on_going", "on_the_way", "in_progress", "hold", "pending_approval"):
+            booking_repo.update_booking_fields.reset_mock()
+            booking_repo.get_by_id.return_value = _make_booking(cid, bid, status=allowed_status)
+            booking_repo.update_booking_fields.return_value = _make_booking(
+                cid, bid, status="completed"
+            )
+
+            out = await svc.complete_booking(cid, bid)
+            assert out.status == "completed"
+            sent_id, sent_updates = booking_repo.update_booking_fields.call_args[0]
+            assert sent_id == bid
+            assert sent_updates["status"] == "completed"
+            assert isinstance(sent_updates["end_time"], datetime)
+            assert "payment_completed" not in sent_updates
+            assert "payment_status" not in sent_updates
+
+        with pytest.raises(PermissionDeniedError):
+            await svc.complete_booking(uuid4(), bid)
+
+        for disallowed_status in ("pending", "cancelled", "completed", "pending_extra_payment"):
+            booking_repo.get_by_id.return_value = _make_booking(cid, bid, status=disallowed_status)
+            with pytest.raises(StateTransitionError):
+                await svc.complete_booking(cid, bid)
+
+        booking_repo.get_by_id.return_value = None
+        with pytest.raises(EntityNotFoundError):
+            await svc.complete_booking(cid, bid)
+
+    @pytest.mark.asyncio
     async def test_delete_unpaid_pending_not_found(self, repos):
         booking_repo, service_repo, coupon_repo, tax_repo, provider_repo = repos
         cid, bid = uuid4(), uuid4()

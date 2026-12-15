@@ -111,6 +111,25 @@ async def cancel_my_booking(
     return BookingOut.model_validate(updated)
 
 
+@router.post(
+    "/me/bookings/{booking_id}/complete",
+    response_model=BookingOut,
+    operation_id="customers_complete_booking",
+    summary="Customer marks an active booking as completed",
+)
+async def complete_my_booking(
+    booking_id: UUID,
+    ctx: RequireCustomer,
+    service: Annotated[CustomerBookingsService, Depends(get_customer_bookings_service)],
+) -> BookingOut:
+    assert ctx.customer_id is not None
+    updated = await service.complete_booking(
+        customer_id=ctx.customer_id,
+        booking_id=booking_id,
+    )
+    return BookingOut.model_validate(updated)
+
+
 @router.delete(
     "/me/bookings/{booking_id}/unpaid",
     status_code=status.HTTP_204_NO_CONTENT,

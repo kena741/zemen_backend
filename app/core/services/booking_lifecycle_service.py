@@ -28,7 +28,12 @@ PROVIDER_TRANSITIONS = {
 
 CUSTOMER_TRANSITIONS = {
     "pending": {"cancelled"},
-    "accepted": {"cancelled"},
+    "accepted": {"cancelled", "completed"},
+    "on_going": {"completed"},
+    "on_the_way": {"completed"},
+    "in_progress": {"completed"},
+    "hold": {"completed"},
+    "pending_approval": {"completed"},
 }
 
 
@@ -109,13 +114,14 @@ class BookingLifecycleService:
             updates["hold_time"] = hold_records
 
         elif new_status == "completed":
-            # OTP verification check if OTP was set on the booking
-            if booking.otp:
+            # OTP verification check if OTP was set on the booking (provider-initiated completion)
+            if actor_role == "provider" and booking.otp:
                 if not otp or otp.strip() != booking.otp.strip():
                     raise ValidationError("Invalid or missing completion OTP.")
             updates["end_time"] = now
-            updates["payment_status"] = "payment_completed"
-            updates["payment_completed"] = True
+            if actor_role != "customer":
+                updates["payment_status"] = "payment_completed"
+                updates["payment_completed"] = True
 
         updated = await self.booking_repo.update_booking_fields(booking_id, updates)
         if not updated:

@@ -155,6 +155,57 @@ async def test_customer_cancel_booking_cancels_linked_pending_offer(
 
 
 @pytest.mark.asyncio
+async def test_customer_complete_booking_transitions_and_guards(
+    customer_client,
+    provider_client,
+    seed_provider,
+    seed_customer,
+    seed_booking,
+):
+    ac, cust = customer_client
+    prov_ac, _ = provider_client
+    prov, _, _, _ = await seed_provider()
+    other_cust, _, _, _ = await seed_customer()
+
+    bk_ongoing = await seed_booking(
+        provider_id=prov.id,
+        customer_id=cust.id,
+        status="on_going",
+        payment_completed=False,
+    )
+    bk_pending = await seed_booking(
+        provider_id=prov.id,
+        customer_id=cust.id,
+        status="pending",
+    )
+    bk_other = await seed_booking(
+        provider_id=prov.id,
+        customer_id=other_cust.id,
+        status="on_going",
+    )
+
+    resp = await ac.post(f"/api/v1/customers/me/bookings/{bk_ongoing.id}/complete")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "completed"
+    assert body["endTime"] is not None
+    assert body["paymentCompleted"] is False
+
+    # Pending booking cannot be completed by customer -> 400
+    assert (
+        await ac.post(f"/api/v1/customers/me/bookings/{bk_pending.id}/complete")
+    ).status_code == 400
+    # Other customer's booking -> 403
+    assert (
+        await ac.post(f"/api/v1/customers/me/bookings/{bk_other.id}/complete")
+    ).status_code == 403
+    # Provider role rejected on customer endpoint -> 403
+    assert (
+        await prov_ac.post(f"/api/v1/customers/me/bookings/{bk_ongoing.id}/complete")
+    ).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_customer_pay_wallet_success_and_insufficient_balance(
     customer_client,
     db_session: AsyncSession,

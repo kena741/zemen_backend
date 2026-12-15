@@ -14,7 +14,7 @@ from app.api.v1.routers.bookings import (
 )
 from app.api.v1.routers.customer.deps import get_customer_bookings_service
 from app.api.v1.routers.provider.deps import get_provider_bookings_service
-from app.core.security.deps import AuthContext
+from app.core.security.deps import AuthContext, require_customer_profile
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 
 
@@ -334,6 +334,49 @@ def test_customer_cancel_booking(api_client, mock_booking_service):
     )
     assert res.status_code == 200
     assert res.json()["status"] == "cancelled"
+
+
+def test_customer_complete_booking(api_client, mock_booking_service):
+    user_id = uuid4()
+    cust_id = uuid4()
+    booking_id = uuid4()
+
+    mock_booking_service.complete_booking.return_value = BookingDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=cust_id,
+        status="completed",
+    )
+
+    cust_ctx = AuthContext(
+        user_id=user_id,
+        email="customer@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    client = api_client(auth_context=cust_ctx)
+    client.app.dependency_overrides[get_customer_bookings_service] = (
+        lambda: mock_booking_service
+    )
+
+    res = client.post(f"/api/v1/customers/me/bookings/{booking_id}/complete")
+    assert res.status_code == 200
+    assert res.json()["status"] == "completed"
+    mock_booking_service.complete_booking.assert_awaited_once_with(
+        customer_id=cust_id,
+        booking_id=booking_id,
+    )
+
+    prov_ctx = AuthContext(
+        user_id=uuid4(),
+        email="provider@example.com",
+        roles=["provider"],
+        provider_id=uuid4(),
+    )
+    prov_client = api_client(auth_context=prov_ctx)
+    prov_client.app.dependency_overrides.pop(require_customer_profile, None)
+    prov_res = prov_client.post(f"/api/v1/customers/me/bookings/{booking_id}/complete")
+    assert prov_res.status_code == 403
 
 
 def test_verify_otp_and_service_proof(api_client, mock_lifecycle_service):

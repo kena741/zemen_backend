@@ -56,12 +56,12 @@ from app.persistence.sqlalchemy.models.provider_ops import (
     ProviderCustomer,
 )
 from app.persistence.sqlalchemy.models.social import (
-    ChatInbox,
+    ChatConversation,
     ChatMessage,
+    ChatParticipant,
     ContactMessage,
     Feedback,
     Notification,
-    Notifications,
     ReviewCustomer,
 )
 from app.persistence.sqlalchemy.models.telegram import (
@@ -87,8 +87,9 @@ __all__ = [
     "BlogPost",
     "BookedService",
     "Category",
-    "ChatInbox",
+    "ChatConversation",
     "ChatMessage",
+    "ChatParticipant",
     "Company",
     "ContactMessage",
     "CountryTax",
@@ -108,7 +109,6 @@ __all__ = [
     "MarketingTrackerSheet",
     "MobileAppConfig",
     "Notification",
-    "Notifications",
     "Opportunity",
     "OpportunityStageHistory",
     "PageView",

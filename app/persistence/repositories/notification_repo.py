@@ -1,4 +1,4 @@
-"""Repository for Notifications."""
+"""Repository for canonical Notifications."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.notification import NotificationDomain
+from app.persistence.sqlalchemy.models.identity import Customer, Handyman, Provider
 from app.persistence.sqlalchemy.models.social import Notification
 
 
@@ -17,63 +18,160 @@ class NotificationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    def to_domain(self, entity: Notification) -> NotificationDomain:
+    @staticmethod
+    def to_domain(entity: Notification) -> NotificationDomain:
         return NotificationDomain(
             id=entity.id,
-            title=entity.title,
-            description=entity.description,
-            type=entity.type,
-            is_read=entity.is_read,
-            recipient_role=entity.recipient_role,
-            created_at=entity.created_at or datetime.now(timezone.utc),
-            read_at=entity.read_at,
-            booking_id=entity.booking_id,
-            action_url=entity.action_url,
-            sender_id=entity.sender_id,
+            user_id=entity.user_id,
             customer_id=entity.customer_id,
             provider_id=entity.provider_id,
             handyman_id=entity.handyman_id,
+            sender_id=entity.sender_id,
+            booking_id=entity.booking_id,
+            recipient_role=entity.recipient_role,
+            type=entity.type,
+            title=entity.title,
+            body=entity.body,
+            data=entity.data,
+            action_url=entity.action_url,
+            is_read=entity.is_read,
+            read_at=entity.read_at,
+            created_at=entity.created_at,
         )
+
+    async def _resolve_user_id(
+        self,
+        *,
+        user_id: UUID | None,
+        customer_id: UUID | None,
+        provider_id: UUID | None,
+        handyman_id: UUID | None,
+    ) -> UUID | None:
+        if user_id is not None:
+            return user_id
+        for model, profile_id in (
+            (Customer, customer_id),
+            (Provider, provider_id),
+            (Handyman, handyman_id),
+        ):
+            if profile_id is not None:
+                uid = (
+                    await self.session.execute(select(model.user_id).where(model.id == profile_id))
+                ).scalar_one_or_none()
+                if uid is not None:
+                    return uid
+        return None
+
+    async def get_user_fcm_tokens(
+        self,
+        *,
+        user_id: UUID | None = None,
+        customer_id: UUID | None = None,
+        provider_id: UUID | None = None,
+        handyman_id: UUID | None = None,
+    ) -> list[str]:
+        tokens: list[str] = []
+        lookups: list[tuple[type[Customer] | type[Provider] | type[Handyman], Any]] = []
+        if customer_id is not None:
+            lookups.append((Customer, Customer.id == customer_id))
+        if provider_id is not None:
+            lookups.append((Provider, Provider.id == provider_id))
+        if handyman_id is not None:
+            lookups.append((Handyman, Handyman.id == handyman_id))
+        if user_id is not None and not lookups:
+            lookups.extend(
+                [
+                    (Customer, Customer.user_id == user_id),
+                    (Provider, Provider.user_id == user_id),
+                    (Handyman, Handyman.user_id == user_id),
+                ]
+            )
+        for model, cond in lookups:
+            rows = (
+                await self.session.execute(
+                    select(model.fcm_token).where(cond, model.fcm_token.is_not(None))
+                )
+            ).scalars().all()
+            for tok in rows:
+                clean = (tok or "").strip()
+                if clean and clean not in tokens:
+                    tokens.append(clean)
+        return tokens
 
     async def create_notification(self, data: dict[str, Any]) -> NotificationDomain:
         now = datetime.now(timezone.utc)
+        customer_id = data.get("customer_id")
+        provider_id = data.get("provider_id")
+        handyman_id = data.get("handyman_id")
+        user_id = await self._resolve_user_id(
+            user_id=data.get("user_id"),
+            customer_id=customer_id,
+            provider_id=provider_id,
+            handyman_id=handyman_id,
+        )
+        body = data.get("body")
+        if body is None:
+            body = data.get("description")
+
         entity = Notification(
             id=data.get("id") or uuid4(),
-            title=data.get("title"),
-            description=data.get("description"),
-            type=data.get("type", "general"),
-            is_read=False,
-            recipient_role=data.get("recipient_role", "customer"),
-            created_at=now,
-            booking_id=data.get("booking_id"),
-            action_url=data.get("action_url"),
+            user_id=user_id,
+            customer_id=customer_id,
+            provider_id=provider_id,
+            handyman_id=handyman_id,
             sender_id=data.get("sender_id"),
-            customer_id=data.get("customer_id"),
-            provider_id=data.get("provider_id"),
-            handyman_id=data.get("handyman_id"),
+            booking_id=data.get("booking_id"),
+            recipient_role=data.get("recipient_role") or "customer",
+            type=data.get("type") or "general",
+            title=data.get("title"),
+            body=body,
+            data=data.get("data"),
+            action_url=data.get("action_url"),
+            is_read=False,
+            created_at=now,
         )
         self.session.add(entity)
         await self.session.commit()
         await self.session.refresh(entity)
         return self.to_domain(entity)
 
-    def _actor_filter(self, actor_ids: list[UUID] | UUID):
+    def _actor_filter(
+        self,
+        actor_ids: list[UUID] | UUID,
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
+    ):
         ids = [actor_ids] if isinstance(actor_ids, UUID) else [i for i in actor_ids if i is not None]
-        if not ids:
+        clauses = []
+        if user_id is not None:
+            clauses.append(Notification.user_id == user_id)
+        if ids:
+            clauses.extend(
+                [
+                    Notification.user_id.in_(ids),
+                    Notification.customer_id.in_(ids),
+                    Notification.provider_id.in_(ids),
+                    Notification.handyman_id.in_(ids),
+                ]
+            )
+        if not clauses:
             return None
-        return or_(
-            Notification.customer_id.in_(ids),
-            Notification.provider_id.in_(ids),
-            Notification.handyman_id.in_(ids),
-        )
+        owner = or_(*clauses)
+        if role:
+            return (owner) & (Notification.recipient_role == role)
+        return owner
 
     async def list_for_actor(
         self,
         actor_id: list[UUID] | UUID,
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[NotificationDomain]:
-        filt = self._actor_filter(actor_id)
+        filt = self._actor_filter(actor_id, user_id=user_id, role=role)
         if filt is None:
             return []
         stmt = (
@@ -97,10 +195,17 @@ class NotificationRepository:
         await self.session.commit()
         return bool(res.rowcount and res.rowcount > 0)
 
-    async def mark_ids_read(self, actor_id: list[UUID] | UUID, ids: list[UUID]) -> int:
+    async def mark_ids_read(
+        self,
+        actor_id: list[UUID] | UUID,
+        ids: list[UUID],
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
+    ) -> int:
         if not ids:
             return 0
-        filt = self._actor_filter(actor_id)
+        filt = self._actor_filter(actor_id, user_id=user_id, role=role)
         if filt is None:
             return 0
         now = datetime.now(timezone.utc)
@@ -113,8 +218,14 @@ class NotificationRepository:
         await self.session.commit()
         return int(res.rowcount or 0)
 
-    async def mark_all_read(self, actor_id: list[UUID] | UUID) -> int:
-        filt = self._actor_filter(actor_id)
+    async def mark_all_read(
+        self,
+        actor_id: list[UUID] | UUID,
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
+    ) -> int:
+        filt = self._actor_filter(actor_id, user_id=user_id, role=role)
         if filt is None:
             return 0
         now = datetime.now(timezone.utc)
@@ -131,22 +242,28 @@ class NotificationRepository:
         self,
         actor_id: list[UUID] | UUID,
         ids: list[UUID] | None = None,
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
     ) -> int:
-        filt = self._actor_filter(actor_id)
+        filt = self._actor_filter(actor_id, user_id=user_id, role=role)
         if filt is None:
             return 0
-        stmt = select(Notification).where(filt)
+        stmt = delete(Notification).where(filt)
         if ids:
             stmt = stmt.where(Notification.id.in_(ids))
         res = await self.session.execute(stmt)
-        rows = list(res.scalars().all())
-        for row in rows:
-            await self.session.delete(row)
         await self.session.commit()
-        return len(rows)
+        return int(res.rowcount or 0)
 
-    async def count_unread(self, actor_id: list[UUID] | UUID) -> int:
-        filt = self._actor_filter(actor_id)
+    async def count_unread(
+        self,
+        actor_id: list[UUID] | UUID,
+        *,
+        user_id: UUID | None = None,
+        role: str | None = None,
+    ) -> int:
+        filt = self._actor_filter(actor_id, user_id=user_id, role=role)
         if filt is None:
             return 0
         stmt = select(func.count(Notification.id)).where(filt, Notification.is_read.is_(False))

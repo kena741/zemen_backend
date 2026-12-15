@@ -19,6 +19,7 @@ from app.api.v1.routers import (
     storage,
     telegram,
     wallet,
+    ws,
 )
 from app.api.v1.schemas.common import HealthResponse
 from app.config import settings, EnvironmentOptions
@@ -38,6 +39,7 @@ api_v1_router.include_router(offers.router)
 api_v1_router.include_router(reviews.router)
 api_v1_router.include_router(notifications.router)
 api_v1_router.include_router(chats.router)
+api_v1_router.include_router(ws.router)
 api_v1_router.include_router(telegram.router)
 api_v1_router.include_router(wallet.router)
 api_v1_router.include_router(payments.router)

@@ -177,11 +177,12 @@ class BookingAdminService:
         # In-app notification to provider
         notif = Notification(
             id=uuid4(),
+            user_id=provider.user_id,
             booking_id=booking_id,
             provider_id=provider_id,
             recipient_role="provider",
             title="New Booking Request",
-            description=f"New booking received for {service.service_name}",
+            body=f"New booking received for {service.service_name}",
             type="booking_created",
             is_read=False,
             created_at=now,

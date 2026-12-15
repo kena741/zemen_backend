@@ -157,21 +157,18 @@ async def test_customer_cancel_booking_cancels_linked_pending_offer(
 @pytest.mark.asyncio
 async def test_customer_complete_booking_transitions_and_guards(
     customer_client,
-    provider_client,
     seed_provider,
     seed_customer,
     seed_booking,
 ):
     ac, cust = customer_client
-    prov_ac, _ = provider_client
-    prov, _, _, _ = await seed_provider()
+    prov, _, _, prov_token = await seed_provider()
     other_cust, _, _, _ = await seed_customer()
 
     bk_ongoing = await seed_booking(
         provider_id=prov.id,
         customer_id=cust.id,
         status="on_going",
-        payment_completed=False,
     )
     bk_pending = await seed_booking(
         provider_id=prov.id,
@@ -201,7 +198,10 @@ async def test_customer_complete_booking_transitions_and_guards(
     ).status_code == 403
     # Provider role rejected on customer endpoint -> 403
     assert (
-        await prov_ac.post(f"/api/v1/customers/me/bookings/{bk_ongoing.id}/complete")
+        await ac.post(
+            f"/api/v1/customers/me/bookings/{bk_ongoing.id}/complete",
+            headers={"Authorization": f"Bearer {prov_token}"},
+        )
     ).status_code == 403
 
 

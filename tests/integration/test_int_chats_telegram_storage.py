@@ -75,30 +75,76 @@ async def test_chats_full_conversation_lifecycle(
 
     receiver_id = str(prov.id)
 
-    # 1. Customer sends message
+    # 1. Customer sends message (using provider profile ID)
     send_payload = {
         "receiverId": receiver_id,
         "message": "Hello, are you available tomorrow?",
         "type": "text",
+        "chatID": "client-msg-1",
     }
     resp = await client.post("/api/v1/chats/send", json=send_payload, headers=c_headers)
     assert resp.status_code == 201
     msg_data = resp.json()
     assert msg_data["message"] == "Hello, are you available tomorrow?"
+    assert msg_data["clientMessageId"] == "client-msg-1"
 
-    # 2. Provider lists conversation messages with customer
+    # Idempotent retry with same client chatID returns existing message
+    retry = await client.post("/api/v1/chats/send", json=send_payload, headers=c_headers)
+    assert retry.status_code == 201
+    assert retry.json()["id"] == msg_data["id"]
+
+    # 2. Provider sees unread count = 1 and peer metadata in inbox
+    cnt_resp = await client.get("/api/v1/chats/unread/count", headers=p_headers)
+    assert cnt_resp.status_code == 200
+    assert cnt_resp.json()["unreadCount"] == 1
+
+    inbox_resp = await client.get("/api/v1/chats/inbox", headers=p_headers)
+    assert inbox_resp.status_code == 200
+    inbox_items = inbox_resp.json()["items"]
+    assert len(inbox_items) == 1
+    assert inbox_items[0]["unreadCount"] == 1
+    assert inbox_items[0]["peerName"] is not None
+
+    # 3. Provider lists conversation messages with customer
     resp = await client.get(f"/api/v1/chats/{cust.id}/messages", headers=p_headers)
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert any(m["message"] == "Hello, are you available tomorrow?" for m in items)
 
-    # 3. Provider marks conversation as seen
+    # 4. Provider marks conversation as seen -> unread resets to 0
     resp = await client.post(f"/api/v1/chats/{cust.id}/seen", headers=p_headers)
     assert resp.status_code == 200
+    assert resp.json()["count"] == 1
+    cnt_after = await client.get("/api/v1/chats/unread/count", headers=p_headers)
+    assert cnt_after.json()["unreadCount"] == 0
 
-    # 4. Clear conversation
+    # 5. Per-user archive hides inbox only for customer, not provider
+    arch_resp = await client.post(
+        f"/api/v1/chats/{receiver_id}/archive",
+        json={"archive": True},
+        headers=c_headers,
+    )
+    assert arch_resp.status_code == 200
+    c_inbox = await client.get("/api/v1/chats/inbox", headers=c_headers)
+    assert c_inbox.json()["items"] == []
+    p_inbox = await client.get("/api/v1/chats/inbox", headers=p_headers)
+    assert len(p_inbox.json()["items"]) == 1
+
+    # 6. Provider cannot delete customer's message (403), customer can
+    forbidden_del = await client.delete(
+        f"/api/v1/chats/{cust.id}/messages/{msg_data['id']}", headers=p_headers
+    )
+    assert forbidden_del.status_code == 403
+
+    # 7. Customer clears conversation -> hidden for customer, still visible for provider
     resp = await client.delete(f"/api/v1/chats/{receiver_id}", headers=c_headers)
     assert resp.status_code == 200
+    assert resp.json()["count"] == 1
+
+    c_msgs_after = await client.get(f"/api/v1/chats/{receiver_id}/messages", headers=c_headers)
+    assert c_msgs_after.json()["items"] == []
+    p_msgs_after = await client.get(f"/api/v1/chats/{cust.id}/messages", headers=p_headers)
+    assert len(p_msgs_after.json()["items"]) == 1
 
 
 # ===========================================================================

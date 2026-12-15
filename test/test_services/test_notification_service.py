@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -15,8 +16,21 @@ def mock_notif_repo():
 
 
 @pytest.fixture
-def notif_service(mock_notif_repo):
-    return NotificationService(mock_notif_repo)
+def mock_realtime():
+    return SimpleNamespace(send_to_user=AsyncMock(return_value=1))
+
+
+@pytest.fixture
+def mock_fcm():
+    return SimpleNamespace(
+        send_to_token=AsyncMock(return_value={"sent": True}),
+        send_multicast=AsyncMock(return_value=1),
+    )
+
+
+@pytest.fixture
+def notif_service(mock_notif_repo, mock_realtime, mock_fcm):
+    return NotificationService(mock_notif_repo, realtime=mock_realtime, fcm_service=mock_fcm)
 
 
 @pytest.mark.asyncio
@@ -26,7 +40,7 @@ async def test_list_notifications(notif_service, mock_notif_repo):
         NotificationDomain(
             id=uuid4(),
             title="Booking Confirmed",
-            description="Your booking is confirmed",
+            body="Your booking is confirmed",
             type="booking",
             is_read=False,
             recipient_role="customer",
@@ -37,7 +51,9 @@ async def test_list_notifications(notif_service, mock_notif_repo):
     res = await notif_service.list_notifications(actor_id=actor_id, limit=20, offset=0)
     assert len(res) == 1
     assert res[0].title == "Booking Confirmed"
-    mock_notif_repo.list_for_actor.assert_awaited_once_with(actor_id=actor_id, limit=20, offset=0)
+    mock_notif_repo.list_for_actor.assert_awaited_once_with(
+        actor_id=actor_id, user_id=None, role=None, limit=20, offset=0
+    )
 
 
 @pytest.mark.asyncio
@@ -46,7 +62,7 @@ async def test_create_notification(notif_service, mock_notif_repo):
     mock_notif_repo.create_notification.return_value = NotificationDomain(
         id=nid,
         title="New Message",
-        description="You have a new message",
+        body="You have a new message",
         type="chat",
         is_read=False,
         recipient_role="customer",
@@ -86,7 +102,9 @@ async def test_mark_ids_read(notif_service, mock_notif_repo):
 
     cnt = await notif_service.mark_ids_read(actor_id=actor_id, ids=ids)
     assert cnt == 2
-    mock_notif_repo.mark_ids_read.assert_awaited_once_with(actor_id=actor_id, ids=ids)
+    mock_notif_repo.mark_ids_read.assert_awaited_once_with(
+        actor_id=actor_id, ids=ids, user_id=None, role=None
+    )
 
 
 @pytest.mark.asyncio
@@ -96,7 +114,9 @@ async def test_mark_all_read(notif_service, mock_notif_repo):
 
     cnt = await notif_service.mark_all_read(actor_id=actor_id)
     assert cnt == 5
-    mock_notif_repo.mark_all_read.assert_awaited_once_with(actor_id=actor_id)
+    mock_notif_repo.mark_all_read.assert_awaited_once_with(
+        actor_id=actor_id, user_id=None, role=None
+    )
 
 
 @pytest.mark.asyncio
@@ -107,7 +127,9 @@ async def test_delete_notifications(notif_service, mock_notif_repo):
 
     cnt = await notif_service.delete_notifications(actor_id=actor_id, ids=ids)
     assert cnt == 1
-    mock_notif_repo.delete_owned.assert_awaited_once_with(actor_id=actor_id, ids=ids)
+    mock_notif_repo.delete_owned.assert_awaited_once_with(
+        actor_id=actor_id, ids=ids, user_id=None, role=None
+    )
 
 
 @pytest.mark.asyncio
@@ -117,7 +139,9 @@ async def test_get_unread_count(notif_service, mock_notif_repo):
 
     cnt = await notif_service.get_unread_count(actor_id=actor_id)
     assert cnt == 3
-    mock_notif_repo.count_unread.assert_awaited_once_with(actor_id=actor_id)
+    mock_notif_repo.count_unread.assert_awaited_once_with(
+        actor_id=actor_id, user_id=None, role=None
+    )
 
 
 @pytest.mark.asyncio
@@ -128,4 +152,3 @@ async def test_send_push_notification_no_token(notif_service):
         body="Body",
     )
     assert res is False
-

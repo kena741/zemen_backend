@@ -103,13 +103,16 @@ async def test_notifications_lifecycle(customer_client):
     notif_payload = {
         "title": "Booking Confirmed",
         "body": "Your booking for house cleaning has been accepted.",
-        "description": "Provider is on the way.",
+        "data": {"bookingId": "test-123"},
     }
     create_resp = await client.post("/api/v1/notifications", json=notif_payload)
     assert create_resp.status_code == 201
     notif = create_resp.json()
     notif_id = notif["id"]
     assert notif["title"] == "Booking Confirmed"
+    assert notif["body"] == "Your booking for house cleaning has been accepted."
+    assert notif["description"] == "Your booking for house cleaning has been accepted."
+    assert notif["data"] == {"bookingId": "test-123"}
     assert notif["isRead"] is False
 
     # 3. Unread count is now 1
@@ -117,12 +120,16 @@ async def test_notifications_lifecycle(customer_client):
     assert cnt_resp2.status_code == 200
     assert cnt_resp2.json()["unreadCount"] == 1
 
-    # 4. List notifications
-    list_resp = await client.get("/api/v1/notifications")
+    # 4. List notifications (including role filter)
+    list_resp = await client.get("/api/v1/notifications?role=customer")
     assert list_resp.status_code == 200
     items = list_resp.json()["items"]
     assert len(items) == 1
     assert items[0]["id"] == notif_id
+
+    prov_list = await client.get("/api/v1/notifications?role=provider")
+    assert prov_list.status_code == 200
+    assert prov_list.json()["items"] == []
 
     # 5. Mark read
     read_resp = await client.post("/api/v1/notifications/read", json={"ids": [notif_id]})
@@ -138,3 +145,38 @@ async def test_notifications_lifecycle(customer_client):
     list_after = await client.get("/api/v1/notifications")
     assert list_after.status_code == 200
     assert list_after.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_notifications_scoping_and_push_auth(
+    client: AsyncClient,
+    seed_customer,
+    seed_provider,
+):
+    cust, _, _, c_token = await seed_customer()
+    prov, _, _, _ = await seed_provider()
+    c_headers = {"Authorization": f"Bearer {c_token}"}
+
+    # Unauthenticated send-push is rejected
+    unauth = await client.post(
+        "/api/v1/notifications/send-push",
+        json={"token": "tok-1", "title": "Hi", "body": "World"},
+    )
+    assert unauth.status_code == 401
+
+    # Authenticated send-push succeeds via central FCMService (mock mode)
+    auth_push = await client.post(
+        "/api/v1/notifications/send-push",
+        json={"token": "tok-1", "title": "Hi", "body": "World"},
+        headers=c_headers,
+    )
+    assert auth_push.status_code == 200
+    assert auth_push.json()["success"] is True
+
+    # Cannot forge notification for another provider/customer
+    forged = await client.post(
+        "/api/v1/notifications",
+        json={"title": "Spoof", "body": "No", "providerId": str(prov.id)},
+        headers=c_headers,
+    )
+    assert forged.status_code == 403

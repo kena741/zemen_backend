@@ -1,4 +1,4 @@
-"""Integration tests for Mobile Chat and Notification APIs."""
+"""API contract tests for Mobile Chat and Notification APIs."""
 
 from __future__ import annotations
 
@@ -28,10 +28,18 @@ def mock_notification_service():
 def test_chat_endpoints(api_client, mock_chat_service):
     user_id = uuid4()
     cust_id = uuid4()
+    peer_id = uuid4()
+    conv_id = uuid4()
+    msg_id = uuid4()
     now = datetime.now(timezone.utc)
 
     client = api_client(
-        auth_context=AuthContext(user_id=user_id, email="test@zemen.com", roles=["customer"], customer_id=cust_id)
+        auth_context=AuthContext(
+            user_id=user_id,
+            email="test@zemen.com",
+            roles=["customer"],
+            customer_id=cust_id,
+        )
     )
     client.app.dependency_overrides[get_chat_service] = lambda: mock_chat_service
 
@@ -43,72 +51,86 @@ def test_chat_endpoints(api_client, mock_chat_service):
 
     # 2. Send message via /send
     msg_domain = ChatMessageDomain(
-        chat_id="msg_101",
-        sender_id=str(cust_id),
-        receiver_id="peer_202",
-        message="Hello provider!",
+        id=msg_id,
+        conversation_id=conv_id,
+        sender_id=user_id,
+        receiver_id=peer_id,
+        client_message_id="msg_101",
+        body="Hello provider!",
         media_url=None,
         seen=False,
-        type="text",
-        timestamp=now,
+        message_type="text",
         created_at=now,
+        updated_at=now,
     )
     mock_chat_service.send_message.return_value = msg_domain
     res_send = client.post(
         "/api/v1/chats/send",
-        json={"receiverId": "peer_202", "message": "Hello provider!"},
+        json={"receiverId": str(peer_id), "message": "Hello provider!"},
     )
     assert res_send.status_code == 201
-    assert res_send.json()["chatID"] == "msg_101"
-    assert res_send.json()["senderId"] == str(cust_id)
-    assert res_send.json()["receiverId"] == "peer_202"
+    assert res_send.json()["chatID"] == str(msg_id)
+    assert res_send.json()["senderId"] == str(user_id)
+    assert res_send.json()["receiverId"] == str(peer_id)
 
     # 3. List inbox
     mock_chat_service.list_inbox.return_value = [
         ChatInboxDomain(
-            id=f"{cust_id}_peer_202",
-            sender_id=str(cust_id),
-            receiver_id="peer_202",
+            conversation_id=conv_id,
+            peer_id=peer_id,
+            sender_id=user_id,
+            receiver_id=peer_id,
             last_message="Hello provider!",
-            timestamp=now,
+            last_message_at=now,
+            unread_count=0,
+            seen=True,
+            is_archived=False,
+            peer_name="Provider Name",
         )
     ]
     res_inbox = client.get("/api/v1/chats/inbox")
     assert res_inbox.status_code == 200
     assert len(res_inbox.json()["items"]) == 1
     assert res_inbox.json()["items"][0]["lastMessage"] == "Hello provider!"
+    assert res_inbox.json()["items"][0]["peerName"] == "Provider Name"
 
     # 4. List messages with peer
     mock_chat_service.list_conversation.return_value = [msg_domain]
-    res_msgs = client.get("/api/v1/chats/peer_202/messages")
+    res_msgs = client.get(f"/api/v1/chats/{peer_id}/messages")
     assert res_msgs.status_code == 200
     assert len(res_msgs.json()["items"]) == 1
-    assert res_msgs.json()["items"][0]["chatID"] == "msg_101"
+    assert res_msgs.json()["items"][0]["chatID"] == str(msg_id)
 
     # 5. Send message with peer in path
     mock_chat_service.send_message.return_value = msg_domain
     res_peer_send = client.post(
-        "/api/v1/chats/peer_202/messages",
+        f"/api/v1/chats/{peer_id}/messages",
         json={"message": "Second message"},
     )
     assert res_peer_send.status_code == 201
-    assert res_peer_send.json()["chatID"] == "msg_101"
+    assert res_peer_send.json()["chatID"] == str(msg_id)
 
     # 6. Mark seen
-    mock_chat_service.mark_seen.return_value = None
-    res_seen = client.post("/api/v1/chats/peer_202/seen")
+    mock_chat_service.mark_seen.return_value = 1
+    res_seen = client.post(f"/api/v1/chats/{peer_id}/seen")
     assert res_seen.status_code == 200
     assert res_seen.json()["count"] == 1
 
-    # 7. Delete message
+    # 7. Archive conversation
+    mock_chat_service.set_archived.return_value = True
+    res_arch = client.post(f"/api/v1/chats/{peer_id}/archive", json={"archive": True})
+    assert res_arch.status_code == 200
+    assert res_arch.json()["count"] == 1
+
+    # 8. Delete message
     mock_chat_service.delete_message.return_value = True
-    res_del_msg = client.delete("/api/v1/chats/peer_202/messages/msg_101")
+    res_del_msg = client.delete(f"/api/v1/chats/{peer_id}/messages/{msg_id}")
     assert res_del_msg.status_code == 200
     assert res_del_msg.json()["count"] == 1
 
-    # 8. Clear conversation
+    # 9. Clear conversation
     mock_chat_service.clear_conversation.return_value = 8
-    res_clr = client.delete("/api/v1/chats/peer_202")
+    res_clr = client.delete(f"/api/v1/chats/{peer_id}")
     assert res_clr.status_code == 200
     assert res_clr.json()["count"] == 8
 
@@ -120,7 +142,12 @@ def test_notification_endpoints(api_client, mock_notification_service):
     now = datetime.now(timezone.utc)
 
     client = api_client(
-        auth_context=AuthContext(user_id=user_id, email="test@zemen.com", roles=["customer"], customer_id=cust_id)
+        auth_context=AuthContext(
+            user_id=user_id,
+            email="test@zemen.com",
+            roles=["customer"],
+            customer_id=cust_id,
+        )
     )
     client.app.dependency_overrides[get_notification_service] = lambda: mock_notification_service
 
@@ -133,8 +160,9 @@ def test_notification_endpoints(api_client, mock_notification_service):
     # 2. List notifications
     notif_domain = NotificationDomain(
         id=nid,
+        user_id=user_id,
         title="Service Booked",
-        description="Booking #101 has been confirmed",
+        body="Booking #101 has been confirmed",
         type="booking",
         is_read=False,
         recipient_role="customer",
@@ -145,9 +173,11 @@ def test_notification_endpoints(api_client, mock_notification_service):
     assert res_list.status_code == 200
     assert len(res_list.json()["items"]) == 1
     assert res_list.json()["items"][0]["title"] == "Service Booked"
+    assert res_list.json()["items"][0]["body"] == "Booking #101 has been confirmed"
+    assert res_list.json()["items"][0]["description"] == "Booking #101 has been confirmed"
     assert res_list.json()["items"][0]["isRead"] is False
 
-    # 3. Create notification (setNotification)
+    # 3. Create notification
     mock_notification_service.create_notification.return_value = notif_domain
     res_create = client.post(
         "/api/v1/notifications",

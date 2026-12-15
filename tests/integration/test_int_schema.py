@@ -131,7 +131,6 @@ async def test_service_likes_table_exists(db_session):
     # CRM / Social
     "review_customer",
     "notification",
-    "notifications",
     "feedback",
     "contact_messages",
     "opportunities",
@@ -144,8 +143,9 @@ async def test_service_likes_table_exists(db_session):
     "provider_analytics",
     "activities",
     # Chat
-    "chat",
-    "chat_inbox",
+    "chat_conversations",
+    "chat_participants",
+    "chat_messages",
     # Telegram
     "telegram_chats",
     "telegram_users",

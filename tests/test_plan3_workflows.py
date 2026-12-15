@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.core.security.deps import AuthContext, get_auth_context
-from app.core.services import booking_actions, job_service, notification_service
+from app.core.services import booking_actions, job_service
+from app.core.services.notification_service import NotificationService
 from app.core.services.customer import CustomerOffersService
 from app.core.services.provider import ProviderOffersService
 from app.core.services.service_offer_service import ServiceOfferService
@@ -339,19 +340,22 @@ def test_attach_booking_requires_accepted_offer():
 
 
 def test_notification_mark_and_delete_are_scoped():
-    mine = SimpleNamespace(id=uuid4(), customer_id=uuid4(), is_read=False, read_at=None)
-    db = _Db([_Rows(rows=[mine]), _Rows(rows=[mine])])
-    marked = asyncio.run(
-        notification_service.mark_read(
-            db, user_id=mine.customer_id, customer_id=mine.customer_id, provider_id=None, handyman_id=None
-        )
+    uid = uuid4()
+    nid = uuid4()
+    repo = SimpleNamespace(
+        mark_all_read=AsyncMock(return_value=1),
+        mark_ids_read=AsyncMock(return_value=1),
+        delete_owned=AsyncMock(return_value=1),
     )
+    realtime = SimpleNamespace(send_to_user=AsyncMock(return_value=1))
+    fcm = SimpleNamespace(send_to_token=AsyncMock(return_value={"sent": True}), send_multicast=AsyncMock(return_value=1))
+    svc = NotificationService(repo, realtime=realtime, fcm_service=fcm)
+
+    marked = asyncio.run(svc.mark_all_read(actor_id=[uid], user_id=uid))
     assert marked == 1
-    assert mine.is_read is True
-    deleted = asyncio.run(
-        notification_service.delete_owned(
-            db, user_id=mine.customer_id, customer_id=mine.customer_id, provider_id=None, handyman_id=None, ids=[mine.id]
-        )
-    )
+    repo.mark_all_read.assert_awaited_once_with(actor_id=[uid], user_id=uid, role=None)
+    realtime.send_to_user.assert_awaited_once()
+
+    deleted = asyncio.run(svc.delete_notifications(actor_id=[uid], ids=[nid], user_id=uid))
     assert deleted == 1
-    assert db.deleted == [mine]
+    repo.delete_owned.assert_awaited_once_with(actor_id=[uid], ids=[nid], user_id=uid, role=None)

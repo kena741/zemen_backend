@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.services.chapa_payment_service import ChapaPaymentService
@@ -14,6 +14,18 @@ from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.tax_repo import CountryTaxRepository
 from app.persistence.sqlalchemy.deps import get_db
+
+
+def request_base_url(request: Request) -> str:
+    """Public origin this request came in on, so no setting has to name it.
+
+    Cloud Run ends TLS before the app, so the real scheme is in X-Forwarded-Proto.
+    """
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    url = request.base_url
+    if proto in {"http", "https"}:
+        url = url.replace(scheme=proto)
+    return str(url).rstrip("/")
 
 
 def get_chapa_payment_service(

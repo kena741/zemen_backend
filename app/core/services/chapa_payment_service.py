@@ -114,12 +114,15 @@ class ChapaPaymentService:
         return_url: str | None = None,
         customization: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
+        api_base: str | None = None,
     ) -> dict[str, Any]:
-        """Initializes a real Chapa checkout session with a callback/return URL."""
+        """Initializes a real Chapa checkout session with a callback/return URL.
+
+        ``api_base`` is this API's public origin, taken from the incoming request.
+        """
         ref = (tx_ref or f"tx-{secrets.token_hex(6)}").strip()
-        api_public = (settings.API_PUBLIC_URL or "").strip().rstrip("/")
-        if api_public:
-            chapa_base = f"{api_public}/api/v1/payments/chapa"
+        if api_base:
+            chapa_base = f"{api_base}/api/v1/payments/chapa"
             callback_url = callback_url or settings.CHAPA_CALLBACK_URL or f"{chapa_base}/webhook"
             return_url = return_url or f"{chapa_base}/return?tx_ref={quote(ref)}"
         try:
@@ -237,6 +240,7 @@ class ChapaPaymentService:
         tier_max: int | None = None,
         callback_url: str | None = None,
         return_url: str | None = None,
+        api_base: str | None = None,
     ) -> dict[str, Any]:
         """Initializes a backend-controlled checkout session for provider plan purchase."""
         provider = await self.provider_repo.get_by_id(provider_id)
@@ -325,6 +329,7 @@ class ChapaPaymentService:
                 "title": "Service Plan",
                 "description": f"Tier {target_tier} upgrade",
             },
+            api_base=api_base,
         )
 
     async def verify_service_tier_payment(

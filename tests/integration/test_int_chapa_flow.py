@@ -53,7 +53,7 @@ def chapa(monkeypatch):
     monkeypatch.setattr(chapa_client, "verify_tx_ref", verify)
     monkeypatch.setattr(settings, "CHAPA_WEBHOOK_SECRET", SECRET)
     monkeypatch.setattr(settings, "CHAPA_CALLBACK_URL", None)
-    monkeypatch.setattr(settings, "API_PUBLIC_URL", "https://api.test/")
+    monkeypatch.setattr(settings, "API_PUBLIC_URL", "test")  # must not be used
     return stub
 
 
@@ -77,7 +77,11 @@ async def _start_booking(client, db_session, seed_provider, seed_booking, total=
     booking.total_amount = Decimal(total)
     booking.payment_completed = False
     await db_session.flush()
-    res = await ac.post(f"{API}/initialize", json={"bookingId": str(booking.id), "amount": 1})
+    res = await ac.post(
+        f"{API}/initialize",
+        json={"bookingId": str(booking.id), "amount": 1},
+        headers={"host": "api.test", "x-forwarded-proto": "https"},
+    )
     assert res.status_code == 200, res.text
     return booking, res.json()
 

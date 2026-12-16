@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.routers.payments.deps import (
     get_chapa_payment_service,
     get_telebirr_payment_service,
+    request_base_url,
 )
 from app.api.v1.routers.payments.chapa_return_page import render_chapa_return_page
 from app.api.v1.schemas.payments import (
@@ -52,6 +53,7 @@ router = APIRouter(tags=["Booking Payments"])
     summary="Initialize hosted checkout session with Chapa API",
 )
 async def initialize_chapa_payment(
+    request: Request,
     body: ChapaInitializeRequest,
     ctx: RequireAuth,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -143,6 +145,7 @@ async def initialize_chapa_payment(
         return_url=body.return_url,
         customization=customization,
         meta=meta,
+        api_base=request_base_url(request),
     )
     if pending is not None:
         await payment_repo.create_payment(

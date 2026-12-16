@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.api.v1.routers.payments.deps import get_chapa_payment_service
+from app.api.v1.routers.payments.deps import get_chapa_payment_service, request_base_url
 from app.api.v1.schemas.payments import (
     ActivationVerifyRequest,
     ChapaInitializeResponse,
@@ -42,6 +42,7 @@ async def list_subscription_plans(
     summary="Initiate provider service tier upgrade checkout session",
 )
 async def initiate_service_tier_purchase(
+    request: Request,
     body: TierPurchaseInitiateRequest,
     ctx: RequireProvider,
     service: Annotated[ChapaPaymentService, Depends(get_chapa_payment_service)],
@@ -53,6 +54,7 @@ async def initiate_service_tier_purchase(
         tier_max=body.tier_max,
         callback_url=body.callback_url,
         return_url=body.return_url,
+        api_base=request_base_url(request),
     )
     return ChapaInitializeResponse.model_validate(res)
 

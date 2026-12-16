@@ -383,7 +383,7 @@ class BookingAdminService:
         parts = customer_name.split()
         first_name = parts[0] if parts else "Customer"
         last_name = parts[-1] if len(parts) > 1 else "User"
-        callback_url = settings.CHAPA_CALLBACK_URL or f"{settings.API_V1_PREFIX}/admin/bookings/payment/webhook"
+        callback_url = settings.CHAPA_CALLBACK_URL or None
 
         init_res = await chapa_client.initialize_transaction(
             amount=b.total_amount,

@@ -89,14 +89,8 @@ async def initialize_chapa_payment(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Customer not resolved for booking payment",
             )
-        if not callback_url:
-            if settings.CHAPA_CALLBACK_URL:
-                callback_url = settings.CHAPA_CALLBACK_URL
-            elif (settings.API_PUBLIC_URL or "").strip():
-                callback_url = (
-                    f"{settings.API_PUBLIC_URL.rstrip('/')}"
-                    f"{settings.API_V1_PREFIX}/payments/chapa/webhook"
-                )
+        if not callback_url and settings.CHAPA_CALLBACK_URL:
+            callback_url = settings.CHAPA_CALLBACK_URL
 
     if amount is None or amount <= 0:
         raise HTTPException(

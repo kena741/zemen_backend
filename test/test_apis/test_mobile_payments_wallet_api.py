@@ -454,3 +454,62 @@ def test_provider_withdrawals_and_payment_methods(api_client, mock_wallet_servic
     # Delete payment method
     res_dpm = client.delete(f"/api/v1/wallet/payment-methods/{pm_id}")
     assert res_dpm.status_code == 204
+
+
+def test_chapa_initialize_booking_without_callback_url(api_client, mock_payment_service, monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    booking_id = uuid4()
+    cust_id = uuid4()
+    user_id = uuid4()
+    ctx = AuthContext(
+        user_id=user_id,
+        email="cust@example.com",
+        roles=["customer"],
+        customer_id=cust_id,
+    )
+    fake_booking = SimpleNamespace(
+        id=booking_id,
+        customer_id=cust_id,
+        payment_completed=False,
+        total_amount=Decimal("250.00"),
+    )
+    mock_payment_service.initialize_payment = AsyncMock(
+        return_value={
+            "status": "success",
+            "checkout_url": "https://checkout.chapa.co/checkout/web/bkg123",
+            "tx_ref": "bkg-test-init-1",
+            "message": "Hosted Link",
+        }
+    )
+
+    monkeypatch.setattr(settings, "CHAPA_CALLBACK_URL", None)
+    monkeypatch.setattr(settings, "API_PUBLIC_URL", "https://staging.api.zemenservice.com")
+
+    fake_ps = MagicMock()
+    fake_ps.booking_payments.get_owned_booking = AsyncMock(return_value=fake_booking)
+    fake_ps.resolve_booking_due = AsyncMock(return_value=(Decimal("250.00"), Decimal("250.00")))
+
+    fake_pay_repo = MagicMock()
+    fake_pay_repo.create_payment = AsyncMock()
+
+    client = api_client(auth_context=ctx)
+    client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
+
+    with patch("app.api.v1.routers.payments.bookings.PaymentService", return_value=fake_ps), patch(
+        "app.api.v1.routers.payments.bookings.PaymentRepository", return_value=fake_pay_repo
+    ):
+        res = client.post(
+            "/api/v1/payments/chapa/initialize",
+            json={
+                "purpose": "booking",
+                "bookingId": str(booking_id),
+                "email": "cust@example.com",
+            },
+        )
+
+    assert res.status_code == 200
+    assert res.json()["checkoutUrl"] == "https://checkout.chapa.co/checkout/web/bkg123"
+    assert mock_payment_service.initialize_payment.await_args.kwargs["callback_url"] is None

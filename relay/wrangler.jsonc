@@ -1,0 +1,10 @@
+{
+  "name": "zemen-chapa-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "vars": {
+    // SHA-256 of each Chapa secret key that may use the relay (staging test key).
+    "ALLOWED_KEY_HASHES": "508de13a573c9c0011440ea7b7ea2e9582c847e7ef8442b277611e224ea5b7b4"
+  }
+}

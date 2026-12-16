@@ -65,7 +65,7 @@ def test_payments_settings_and_banks(api_client, mock_payment_service):
     assert res_bnk.json()[0]["code"] == "CBE"
 
 
-def test_chapa_verifications(api_client, mock_payment_service):
+def test_chapa_verifications(api_client, mock_payment_service, monkeypatch):
     prov_id = uuid4()
     srv_id = uuid4()
 
@@ -148,6 +148,10 @@ def test_chapa_verifications(api_client, mock_payment_service):
             "tx_ref": "tx-init-test",
             "message": "Hosted Link",
         }
+    )
+    monkeypatch.setattr(
+        "app.api.v1.routers.payments.bookings.PaymentRepository.get_by_provider_ref",
+        AsyncMock(return_value=None),
     )
     res_init = prov_client.post(
         "/api/v1/payments/chapa/initialize",

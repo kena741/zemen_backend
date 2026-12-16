@@ -12,6 +12,7 @@ from app.api.v1.schemas.auth import (
     AuthSessionResponse,
     ChangePasswordRequest,
     CheckPhoneRequest,
+    CheckPhoneResponse,
     CustomerSignupRequest,
     LoginRequest,
     OtpSendResponse,
@@ -186,15 +187,23 @@ async def send_plain_sms(
 
 @router.post(
     "/password/reset/check-phone",
-    response_model=SuccessMessageResponse,
+    response_model=CheckPhoneResponse,
     summary="Check Phone for Password Reset",
 )
 async def check_phone_for_reset(
     body: CheckPhoneRequest,
     service: Annotated[AuthService, Depends(get_auth_service)],
-) -> SuccessMessageResponse:
-    await service.check_phone_registered(body.phone, role=body.role)
-    return SuccessMessageResponse(success=True, message="Phone number is registered.")
+) -> CheckPhoneResponse:
+    exists = await service.check_phone_registered(body.phone, role=body.role)
+    return CheckPhoneResponse(
+        success=True,
+        exists=exists,
+        message=(
+            "Phone number is registered."
+            if exists
+            else "Phone number is not registered."
+        ),
+    )
 
 
 @router.post(

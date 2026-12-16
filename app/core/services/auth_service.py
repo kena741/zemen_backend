@@ -311,11 +311,10 @@ class AuthService:
         norm_phone = normalize_ethiopian_phone(recipient)
         return await self.sms_provider.send_sms(norm_phone, message)
 
-    async def check_phone_registered(self, phone: str, role: str) -> None:
-        """Ensure a user exists for the given phone number and role."""
+    async def check_phone_registered(self, phone: str, role: str) -> bool:
+        """Return whether a user exists for the given phone number and role."""
         user = await self.auth_repo.get_by_phone(phone, role=role)
-        if not user:
-            raise EntityNotFoundError("User", phone)
+        return user is not None
 
     async def reset_password_by_phone(
         self,

@@ -151,6 +151,12 @@ class OtpVerifyResponse(MobileApiSchema):
     message: str = "Verification successful."
 
 
+class CheckPhoneResponse(MobileApiSchema):
+    success: bool = True
+    exists: bool
+    message: str
+
+
 class SuccessMessageResponse(MobileApiSchema):
     success: bool = True
     message: str

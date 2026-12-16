@@ -353,12 +353,16 @@ async def test_password_reset_by_phone_flow(client):
         json={"phone": phone, "role": "customer"},
     )
     assert check_ok.status_code == 200
+    assert check_ok.json()["success"] is True
+    assert check_ok.json()["exists"] is True
 
     check_wrong_role = await client.post(
         "/api/v1/auth/password/reset/check-phone",
         json={"phone": phone, "role": "provider"},
     )
-    assert check_wrong_role.status_code == 404
+    assert check_wrong_role.status_code == 200
+    assert check_wrong_role.json()["success"] is True
+    assert check_wrong_role.json()["exists"] is False
 
     # Send OTP challenge
     otp_resp = await client.post("/api/v1/auth/otp/send", json={"phone": phone})

@@ -206,14 +206,17 @@ def test_forgot_password_workflow_integration(api_client):
     client = api_client()
     client.app.dependency_overrides[get_auth_service] = lambda: real_service
 
-    # Step 1: Check unregistered phone -> 404
+    # Step 1: Check unregistered phone -> 200 with exists=False
     res_unknown = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0999887766", "role": "customer"})
-    assert res_unknown.status_code == 404
+    assert res_unknown.status_code == 200
+    assert res_unknown.json()["success"] is True
+    assert res_unknown.json()["exists"] is False
 
-    # Step 1b: Check registered phone -> 200
+    # Step 1b: Check registered phone -> 200 with exists=True
     res_check = client.post("/api/v1/auth/password/reset/check-phone", json={"phone": "0911223344", "role": "customer"})
     assert res_check.status_code == 200
     assert res_check.json()["success"] is True
+    assert res_check.json()["exists"] is True
 
     # Step 2: Send OTP via SMS
     res_otp = client.post("/api/v1/auth/otp/send", json={"phone": "0911223344"})

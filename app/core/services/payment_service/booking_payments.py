@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security.deps import AuthContext
 from app.core.services import ledger
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.core.services.payment_service.pricing import (
     calculate_booking_due,
     customer_owns_booking,
@@ -19,6 +21,7 @@ from app.core.services.payment_service.pricing import (
 )
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 from app.persistence.repositories.payment_repo import PaymentRepository
 from app.persistence.sqlalchemy.models import BookedService, Payment
 
@@ -33,11 +36,55 @@ class BookingPaymentService:
         booking_repo: MobileBookingRepository | None = None,
         payment_repo: PaymentRepository | None = None,
         customer_repo: CustomerRepository | None = None,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.db = db
         self.booking_repo = booking_repo or MobileBookingRepository(db)
         self.payment_repo = payment_repo or PaymentRepository(db)
         self.customer_repo = customer_repo or CustomerRepository(db)
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(db)
+        )
+
+    async def _notify_booking_payment(
+        self,
+        *,
+        booking: BookedService,
+        customer_id: UUID | None,
+        paid_amount: Decimal,
+        currency: str,
+        payment_method: str,
+        remaining_balance: bool,
+        extra_payment: bool,
+    ) -> None:
+        service_label = getattr(booking, "service_name", None) or "your booking"
+        provider_id = getattr(booking, "provider_id", None)
+        phase = "extra_charge" if extra_payment else ("remaining_balance" if remaining_balance else "initial")
+        amount_str = f"{paid_amount:.2f} {currency or 'ETB'}"
+        extra = {"payment_method": payment_method, "phase": phase, "amount": str(paid_amount)}
+
+        if provider_id is not None:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=booking.id,
+                provider_id=provider_id,
+                recipient_role="provider",
+                notif_type="booking_payment_received",
+                title="Booking Payment Received",
+                body=f"Payment of {amount_str} received for {service_label}.",
+                extra_data=extra,
+            )
+        if customer_id is not None:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=booking.id,
+                customer_id=customer_id,
+                recipient_role="customer",
+                notif_type="booking_payment_confirmed",
+                title="Payment Confirmed",
+                body=f"Your payment of {amount_str} for {service_label} is confirmed.",
+                extra_data=extra,
+            )
 
     async def get_owned_booking(self, booking_id: UUID, ctx: AuthContext) -> BookedService:
         """Load a booking ORM entity and enforce customer ownership."""
@@ -219,6 +266,15 @@ class BookingPaymentService:
             provider=provider,
         )
         await self.booking_repo.flush_changes()
+        await self._notify_booking_payment(
+            booking=booking,
+            customer_id=resolved_customer_id,
+            paid_amount=paid_amount,
+            currency=currency,
+            payment_method=payment_method,
+            remaining_balance=remaining_balance,
+            extra_payment=extra_payment,
+        )
         return {
             "status": "success",
             "purpose": "booking",
@@ -309,6 +365,16 @@ class BookingPaymentService:
         updated_customer = await self.customer_repo.get_by_id(customer_id)
         if updated_customer is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+
+        await self._notify_booking_payment(
+            booking=booking,
+            customer_id=customer_id,
+            paid_amount=amount,
+            currency="ETB",
+            payment_method="wallet",
+            remaining_balance=remaining_balance,
+            extra_payment=extra_payment,
+        )
         return {
             "ok": True,
             "bookingId": str(booking.id),

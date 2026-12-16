@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.domain.booking import BookingDomain
 from app.domain.exceptions.offer import (
     ServiceOfferNotFoundError,
@@ -13,6 +15,7 @@ from app.domain.exceptions.offer import (
 )
 from app.domain.offer import ServiceOfferDomain
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 from app.persistence.repositories.service_offer_repo import ServiceOfferRepository
 
 
@@ -23,9 +26,13 @@ class ProviderOffersService:
         self,
         offer_repo: ServiceOfferRepository,
         booking_repo: MobileBookingRepository,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.offer_repo = offer_repo
         self.booking_repo = booking_repo
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(booking_repo.session)
+        )
 
     async def list_offers(
         self, provider_id: UUID, *, limit: int = 50, offset: int = 0
@@ -114,5 +121,19 @@ class ProviderOffersService:
 
         await self.offer_repo.update_status(offer_id, "accepted")
         await self.offer_repo.attach_booking(offer_id, str(new_booking.id))
+
+        if new_booking.customer_id:
+            service_label = new_booking.service_name or "your custom offer"
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=new_booking.id,
+                customer_id=new_booking.customer_id,
+                user_id=new_booking.customer_user_id,
+                sender_id=new_booking.provider_user_id,
+                recipient_role="customer",
+                notif_type="booking_accepted",
+                title="Offer Accepted & Booked",
+                body=f"Your custom offer for {service_label} was accepted.",
+            )
 
         return new_booking

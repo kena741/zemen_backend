@@ -6,10 +6,13 @@ import random
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 from app.domain.exceptions import EntityNotFoundError, PermissionDeniedError, ValidationError
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 
 
@@ -19,10 +22,14 @@ class MobileBookingService:
         booking_repo: MobileBookingRepository,
         customer_repo: CustomerRepository,
         provider_repo: ProviderRepository,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.booking_repo = booking_repo
         self.customer_repo = customer_repo
         self.provider_repo = provider_repo
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(booking_repo.session)
+        )
 
     async def create_or_update_booking(
         self,
@@ -61,7 +68,38 @@ class MobileBookingService:
         if not data.get("provider_id"):
             raise ValidationError("provider_id is required to create a booking.")
 
-        return await self.booking_repo.upsert_booking(data)
+        is_update = bool(payload.get("id"))
+        created = await self.booking_repo.upsert_booking(data)
+        service_label = created.service_name or "your service"
+        if actor_role == "customer" or actor_customer_id:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=created.id,
+                provider_id=created.provider_id,
+                user_id=created.provider_user_id,
+                sender_id=actor_user_id,
+                recipient_role="provider",
+                notif_type="booking_updated" if is_update else "booking_created",
+                title="Booking Updated" if is_update else "New Booking Request",
+                body=(
+                    f"Booking for {service_label} was updated."
+                    if is_update
+                    else f"New booking received for {service_label}."
+                ),
+            )
+        elif created.customer_id:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=created.id,
+                customer_id=created.customer_id,
+                user_id=created.customer_user_id,
+                sender_id=actor_user_id,
+                recipient_role="customer",
+                notif_type="booking_updated",
+                title="Booking Updated",
+                body=f"Your booking for {service_label} was updated.",
+            )
+        return created
 
     async def get_booking(
         self,

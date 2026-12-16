@@ -9,6 +9,8 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.security.deps import AuthContext
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.core.services.payment_service import PaymentService
 from app.core.services.customer.booking_pricing import (
     BookingPriceBreakdown,
@@ -27,6 +29,7 @@ from app.domain.exceptions import (
 from app.domain.provider import ProviderDomain
 from app.persistence.repositories.coupon_repo import CouponRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.tax_repo import CountryTaxRepository
@@ -62,12 +65,16 @@ class CustomerBookingsService:
         coupon_repo: CouponRepository | None = None,
         tax_repo: CountryTaxRepository | None = None,
         provider_repo: ProviderRepository | None = None,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.booking_repo = booking_repo
         self.service_repo = service_repo or ServiceRepository(booking_repo.session)
         self.coupon_repo = coupon_repo or CouponRepository(booking_repo.session)
         self.tax_repo = tax_repo or CountryTaxRepository(booking_repo.session)
         self.provider_repo = provider_repo or ProviderRepository(booking_repo.session)
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(booking_repo.session)
+        )
 
     async def list_bookings(
         self,
@@ -224,7 +231,20 @@ class CustomerBookingsService:
             payload=payload,
             breakdown=breakdown,
         )
-        return await self.booking_repo.upsert_booking(booking_data)
+        created = await self.booking_repo.upsert_booking(booking_data)
+        service_label = created.service_name or service.service_name or "your service"
+        await notify_booking_event(
+            self.notification_service,
+            booking_id=created.id,
+            provider_id=created.provider_id,
+            user_id=created.provider_user_id,
+            sender_id=created.customer_user_id,
+            recipient_role="provider",
+            notif_type="booking_created",
+            title="New Booking Request",
+            body=f"New booking received for {service_label}.",
+        )
+        return created
 
     async def _get_owned_booking_for_transition(
         self,
@@ -271,6 +291,21 @@ class CustomerBookingsService:
             customer_id=customer_id,
             service_id=booking.service_id,
         )
+        service_label = updated.service_name or "your service"
+        cancel_body = f"Booking for {service_label} was cancelled by the customer."
+        if reason and reason.strip():
+            cancel_body = f"{cancel_body} Reason: {reason.strip()}"
+        await notify_booking_event(
+            self.notification_service,
+            booking_id=updated.id,
+            provider_id=updated.provider_id,
+            user_id=updated.provider_user_id,
+            sender_id=updated.customer_user_id,
+            recipient_role="provider",
+            notif_type="booking_cancelled",
+            title="Booking Cancelled",
+            body=cancel_body,
+        )
         return updated
 
     async def complete_booking(
@@ -289,6 +324,18 @@ class CustomerBookingsService:
         )
         if not updated:
             raise EntityNotFoundError("Booking", booking_id)
+        service_label = updated.service_name or "your service"
+        await notify_booking_event(
+            self.notification_service,
+            booking_id=updated.id,
+            provider_id=updated.provider_id,
+            user_id=updated.provider_user_id,
+            sender_id=updated.customer_user_id,
+            recipient_role="provider",
+            notif_type="booking_completed",
+            title="Booking Completed",
+            body=f"Customer marked booking for {service_label} as completed.",
+        )
         return updated
 
     async def delete_unpaid_pending(self, customer_id: UUID, booking_id: UUID) -> None:

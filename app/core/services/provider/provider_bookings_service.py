@@ -7,6 +7,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.domain.booking import BookingDomain, MonthlyEarningsDomain
 from app.domain.exceptions import (
     EntityNotFoundError,
@@ -16,6 +18,7 @@ from app.domain.exceptions import (
 )
 from app.persistence.repositories.handyman_repo import HandymanRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 
 PROVIDER_TRANSITIONS = {
     "pending": {"accepted", "declined"},
@@ -25,15 +28,28 @@ PROVIDER_TRANSITIONS = {
     "hold": {"on_going", "in_progress"},
 }
 
+_STATUS_NOTIFICATION_COPY: dict[str, tuple[str, str]] = {
+    "accepted": ("Booking Accepted", "Your booking for {service} has been accepted."),
+    "declined": ("Booking Declined", "Your booking for {service} was declined."),
+    "on_going": ("Service In Progress", "Your booking for {service} is now in progress."),
+    "in_progress": ("Service In Progress", "Your booking for {service} is now in progress."),
+    "hold": ("Booking On Hold", "Your booking for {service} has been put on hold."),
+    "completed": ("Booking Completed", "Your booking for {service} has been completed."),
+}
+
 
 class ProviderBookingsService:
     def __init__(
         self,
         booking_repo: MobileBookingRepository,
         handyman_repo: HandymanRepository,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.booking_repo = booking_repo
         self.handyman_repo = handyman_repo
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(booking_repo.session)
+        )
 
     async def list_bookings(
         self,
@@ -126,6 +142,26 @@ class ProviderBookingsService:
         updated = await self.booking_repo.update_booking_fields(booking_id, updates)
         if not updated:
             raise EntityNotFoundError("Booking", booking_id)
+
+        copy = _STATUS_NOTIFICATION_COPY.get(target_status)
+        if copy and updated.customer_id:
+            title, template = copy
+            service_label = updated.service_name or "your booking"
+            body = template.format(service=service_label)
+            if reason and reason.strip() and target_status in {"declined", "hold"}:
+                body = f"{body} Reason: {reason.strip()}"
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=updated.id,
+                customer_id=updated.customer_id,
+                user_id=updated.customer_user_id,
+                sender_id=updated.provider_user_id,
+                recipient_role="customer",
+                notif_type=f"booking_{target_status}",
+                title=title,
+                body=body,
+                extra_data={"status": target_status},
+            )
         return updated
 
     async def accept_booking(self, provider_id: UUID, booking_id: UUID) -> BookingDomain:
@@ -149,6 +185,32 @@ class ProviderBookingsService:
         )
         if not updated:
             raise EntityNotFoundError("Booking", booking_id)
+
+        service_label = updated.service_name or "a booking"
+        hm_name = " ".join(part for part in (hm.first_name, hm.last_name) if part).strip() or "a handyman"
+        await notify_booking_event(
+            self.notification_service,
+            booking_id=updated.id,
+            handyman_id=handyman_id,
+            user_id=hm.user_id,
+            sender_id=updated.provider_user_id,
+            recipient_role="handyman",
+            notif_type="booking_handyman_assigned",
+            title="New Job Assigned",
+            body=f"You have been assigned to {service_label}.",
+        )
+        if updated.customer_id:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=updated.id,
+                customer_id=updated.customer_id,
+                user_id=updated.customer_user_id,
+                sender_id=updated.provider_user_id,
+                recipient_role="customer",
+                notif_type="booking_handyman_assigned",
+                title="Handyman Assigned",
+                body=f"{hm_name} has been assigned to your booking for {service_label}.",
+            )
         return updated
 
     async def verify_otp(self, booking_id: UUID, otp: str) -> bool:
@@ -204,6 +266,17 @@ class ProviderBookingsService:
             booking_id=booking_id,
             amount=escrow_amt,
             note=f"Refund for declined booking {booking_id}",
+        )
+        await notify_booking_event(
+            self.notification_service,
+            booking_id=booking_id,
+            customer_id=booking.customer_id,
+            user_id=booking.customer_user_id,
+            sender_id=booking.provider_user_id,
+            recipient_role="customer",
+            notif_type="booking_refunded",
+            title="Booking Refunded",
+            body=f"Refund of {float(escrow_amt):.2f} ETB has been credited to your wallet.",
         )
         return {
             "status": "success",

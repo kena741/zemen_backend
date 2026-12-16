@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security.deps import AuthContext
 from app.core.services import commission, ledger
+from app.core.services.booking_notifications import notify_booking_event
+from app.core.services.notification_service import NotificationService
 from app.core.services.payment_service.pricing import (
     COMPLETABLE_BOOKING_STATUSES,
     REFUNDABLE_BOOKING_STATUSES,
@@ -21,6 +23,7 @@ from app.core.services.payment_service.pricing import (
 from app.persistence.repositories.app_settings_repo import AppSettingsRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.notification_repo import NotificationRepository
 from app.persistence.repositories.payment_repo import PaymentRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 
@@ -37,6 +40,7 @@ class BookingSettlementService:
         customer_repo: CustomerRepository | None = None,
         provider_repo: ProviderRepository | None = None,
         app_settings_repo: AppSettingsRepository | None = None,
+        notification_service: NotificationService | None = None,
     ) -> None:
         self.db = db
         self.booking_repo = booking_repo or MobileBookingRepository(db)
@@ -44,6 +48,9 @@ class BookingSettlementService:
         self.customer_repo = customer_repo or CustomerRepository(db)
         self.provider_repo = provider_repo or ProviderRepository(db)
         self.app_settings_repo = app_settings_repo or AppSettingsRepository(db)
+        self.notification_service = notification_service or NotificationService(
+            NotificationRepository(db)
+        )
 
     async def get_commission_rule(self) -> dict | None:
         setting = await self.app_settings_repo.get_by_id("admin_commission")
@@ -81,6 +88,17 @@ class BookingSettlementService:
         if payout <= 0:
             booking.status = "completed"
             await self.booking_repo.flush_changes()
+            customer_id = getattr(booking, "customer_id", None)
+            if customer_id:
+                await notify_booking_event(
+                    self.notification_service,
+                    booking_id=booking.id,
+                    customer_id=customer_id,
+                    recipient_role="customer",
+                    notif_type="booking_completed",
+                    title="Booking Completed",
+                    body=f"Your booking for {getattr(booking, 'service_name', None) or 'service'} has been completed.",
+                )
             return {"booking_id": str(booking.id), "status": "completed", "created": False, "amount": "0"}
 
         prov = await self.provider_repo.get_by_id(booking.provider_id)
@@ -97,6 +115,29 @@ class BookingSettlementService:
         )
         booking.status = "completed"
         await self.booking_repo.flush_changes()
+        if created:
+            service_label = getattr(booking, "service_name", None) or "booking"
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=booking.id,
+                provider_id=booking.provider_id,
+                user_id=prov.user_id if prov else None,
+                recipient_role="provider",
+                notif_type="booking_payout_credited",
+                title="Booking Payout Credited",
+                body=f"Payout of {payout:.2f} ETB credited for completed {service_label}.",
+            )
+            customer_id = getattr(booking, "customer_id", None)
+            if customer_id:
+                await notify_booking_event(
+                    self.notification_service,
+                    booking_id=booking.id,
+                    customer_id=customer_id,
+                    recipient_role="customer",
+                    notif_type="booking_completed",
+                    title="Booking Completed",
+                    body=f"Your booking for {service_label} has been completed.",
+                )
         return {
             "booking_id": str(booking.id),
             "status": "completed",
@@ -150,4 +191,15 @@ class BookingSettlementService:
         booking.payment_status = "payment_cancelled"
         booking.payment_completed = False
         await self.booking_repo.flush_changes()
+        if created:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=booking.id,
+                customer_id=customer_id,
+                user_id=cust.user_id if cust else None,
+                recipient_role="customer",
+                notif_type="booking_refunded",
+                title="Booking Refunded",
+                body=f"Refund of {amount:.2f} ETB has been credited to your wallet.",
+            )
         return {"booking_id": str(booking.id), "created": created, "amount": row.amount}

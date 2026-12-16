@@ -11,6 +11,7 @@ from app.core.security.deps import AuthContext
 from app.core.services.chapa_client import ChapaHttp
 from app.core.services.payment_service.booking_payments import BookingPaymentService
 from app.core.services.payment_service.booking_settlement import BookingSettlementService
+from app.core.services.payment_service.chapa_confirm import ChapaConfirmService
 from app.core.services.payment_service.gateway_verification import GatewayVerificationService
 from app.core.services.payment_service.pricing import (
     COMPLETABLE_BOOKING_STATUSES,
@@ -173,6 +174,7 @@ __all__ = [
     "WALLET_TOPUP_NOTE",
     "BookingPaymentService",
     "BookingSettlementService",
+    "ChapaConfirmService",
     "GatewayVerificationService",
     "PaymentService",
     "WalletPaymentService",

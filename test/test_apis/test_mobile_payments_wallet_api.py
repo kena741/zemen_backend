@@ -11,6 +11,7 @@ from app.api.v1.routers.payments import get_chapa_payment_service
 from app.api.v1.routers.wallet import get_wallet_service
 from app.config import settings
 from app.core.security.deps import AuthContext
+from app.core.services.chapa_fee import ChapaCharge
 from app.domain.finance import (
     CountryTaxDomain,
     EnrichedWalletTransactionDomain,
@@ -300,6 +301,9 @@ def test_chapa_webhook_signature_and_booking_fulfillment(api_client, monkeypatch
         booking_id=booking_id,
         customer_id=cust_id,
         amount=Decimal("700.00"),
+        currency="ETB",
+        payment_method="chapa",
+        provider_ref=tx_ref,
         status="pending_payment",
     )
 
@@ -322,13 +326,13 @@ def test_chapa_webhook_signature_and_booking_fulfillment(api_client, monkeypatch
             "app.api.v1.routers.payments.bookings.PaymentRepository",
             return_value=fake_pay_repo,
         ),
+        patch("app.core.services.payment_service.chapa_confirm.PaymentRepository", return_value=fake_pay_repo),
         patch(
-            "app.api.v1.routers.payments.bookings.MobileBookingRepository.get_booking_entity",
-            AsyncMock(return_value=booking),
-        ),
-        patch(
-            "app.api.v1.routers.payments.bookings.PaymentService.apply_booking_payment",
-            apply_mock,
+            "app.core.services.payment_service.chapa_confirm.BookingPaymentService",
+            return_value=SimpleNamespace(
+                booking_repo=SimpleNamespace(get_booking_entity=AsyncMock(return_value=booking)),
+                apply_booking_payment=apply_mock,
+            ),
         ),
     ):
         ok_res = client.post(
@@ -498,8 +502,11 @@ def test_chapa_initialize_booking_without_callback_url(api_client, mock_payment_
     client = api_client(auth_context=ctx)
     client.app.dependency_overrides[get_chapa_payment_service] = lambda: mock_payment_service
 
+    charge = ChapaCharge(base=Decimal("250.00"), fee=Decimal("0.00"))
     with patch("app.api.v1.routers.payments.bookings.PaymentService", return_value=fake_ps), patch(
         "app.api.v1.routers.payments.bookings.PaymentRepository", return_value=fake_pay_repo
+    ), patch(
+        "app.api.v1.routers.payments.bookings.chapa_charge", AsyncMock(return_value=charge)
     ):
         res = client.post(
             "/api/v1/payments/chapa/initialize",

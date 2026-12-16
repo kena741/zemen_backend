@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json as jsonlib
 import logging
 import re
 import secrets
@@ -157,6 +158,7 @@ async def initialize_transaction(
     callback_url: str | None = None,
     return_url: str | None = None,
     customization: dict[str, Any] | None = None,
+    meta: dict[str, Any] | None = None,
     *,
     http: ChapaHttp | None = None,
 ) -> ChapaInitializeResult:
@@ -191,12 +193,20 @@ async def initialize_transaction(
         payload["return_url"] = return_url
     if customization:
         payload["customization"] = customization
+    if meta:
+        payload["meta"] = meta
 
-    code, body = await client.post(
-        settings.CHAPA_INITIALIZE_URL,
-        {"Authorization": f"Bearer {secret}", "Content-Type": "application/json", "Accept": "application/json"},
-        json=payload,
-    )
+    headers = {
+        "Authorization": f"Bearer {secret}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    code, body = await client.post(settings.CHAPA_INITIALIZE_URL, headers, json=payload)
+    errors = body.get("message")
+    if code == 400 and isinstance(errors, dict) and "email" in errors and "email" in payload:
+        # Email is optional at Chapa: a bad address must not stop the payment.
+        payload = {k: v for k, v in payload.items() if k != "email"}
+        code, body = await client.post(settings.CHAPA_INITIALIZE_URL, headers, json=payload)
 
     if code not in (200, 201):
         msg = body.get("message") or "Chapa payment initialization failed"
@@ -394,3 +404,36 @@ def verify_webhook_signature(
         return False
     computed = hmac.new(key.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
     return hmac.compare_digest(computed.lower(), sig.lower())
+
+
+def is_valid_tx_ref(tx_ref: str) -> bool:
+    return bool(_TX_REF.match(tx_ref))
+
+
+def verify_webhook_headers(
+    payload_bytes: bytes,
+    *,
+    x_chapa_signature: str | None,
+    chapa_signature: str | None,
+) -> bool:
+    """Accept either signature Chapa sends; one valid header is enough.
+
+    `x-chapa-signature` signs the JSON body. `chapa-signature` signs the secret
+    itself, so it proves the sender but not the body: always verify with Chapa.
+    """
+    try:
+        compact = jsonlib.dumps(
+            jsonlib.loads(payload_bytes), separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    except ValueError:
+        compact = payload_bytes
+    for header in (x_chapa_signature, chapa_signature):
+        signature = (header or "").strip().removeprefix("sha256=")
+        if verify_webhook_signature(payload_bytes, signature) or verify_webhook_signature(
+            compact, signature
+        ):
+            return True
+    key = (settings.CHAPA_WEBHOOK_SECRET or settings.CHAPA_SECRET_KEY or "").strip()
+    return verify_webhook_signature(
+        key.encode("utf-8"), (chapa_signature or "").strip().removeprefix("sha256=")
+    )

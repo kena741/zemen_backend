@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from app.core.services.chapa_fee import is_chapa_fee_name
 from app.domain.catalog import ServiceDomain
 from app.domain.exceptions import EntityNotFoundError, ValidationError
 from app.persistence.repositories.coupon_repo import CouponRepository
@@ -94,6 +95,9 @@ async def calculate_taxes(
     total_tax = Decimal("0.00")
 
     for tax in taxes:
+        # The Chapa fee is added at checkout, not to the booking price.
+        if is_chapa_fee_name(tax.name):
+            continue
         if not tax.active:
             continue
         tax_country = (tax.country or "").strip().lower()

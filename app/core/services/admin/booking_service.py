@@ -378,7 +378,7 @@ class BookingAdminService:
             )
 
         ref = f"bkg-{booking_id.hex[:8]}-{secrets.token_hex(4)}"
-        customer_email = getattr(b, "customer_email", None) or "customer@example.com"
+        customer_email = getattr(b, "customer_email", None)
         customer_name = getattr(b, "customer_name", None) or "Customer"
         parts = customer_name.split()
         first_name = parts[0] if parts else "Customer"

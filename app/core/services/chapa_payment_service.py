@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -112,9 +113,15 @@ class ChapaPaymentService:
         callback_url: str | None = None,
         return_url: str | None = None,
         customization: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Initializes a real Chapa checkout session with a callback/return URL."""
         ref = (tx_ref or f"tx-{secrets.token_hex(6)}").strip()
+        api_public = (settings.API_PUBLIC_URL or "").strip().rstrip("/")
+        if api_public:
+            chapa_base = f"{api_public}/api/v1/payments/chapa"
+            callback_url = callback_url or settings.CHAPA_CALLBACK_URL or f"{chapa_base}/webhook"
+            return_url = return_url or f"{chapa_base}/return?tx_ref={quote(ref)}"
         try:
             res = await chapa_client.initialize_transaction(
                 amount=amount,
@@ -127,6 +134,7 @@ class ChapaPaymentService:
                 callback_url=callback_url,
                 return_url=return_url,
                 customization=customization,
+                meta=meta,
                 http=self.chapa_http,
             )
             return {

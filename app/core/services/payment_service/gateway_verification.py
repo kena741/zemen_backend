@@ -13,6 +13,10 @@ from app.core.security.deps import AuthContext
 from app.core.services import chapa_client, ledger
 from app.core.services.chapa_client import ChapaHttp, ChapaVerifyResult
 from app.core.services.payment_service.booking_payments import BookingPaymentService
+from app.core.services.payment_service.chapa_confirm import (
+    WALLET_TOPUP_METHOD,
+    ChapaConfirmService,
+)
 from app.core.services.payment_service.pricing import WALLET_TOPUP_NOTE, infer_booking_phase
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.payment_repo import PaymentRepository
@@ -147,6 +151,22 @@ class GatewayVerificationService:
         purpose_clean = (purpose or "").strip().lower()
         if purpose_clean not in {"wallet", "booking", "activation", "tier", "featured", "job"}:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid purpose")
+
+        if purpose_clean in {"wallet", "booking"}:
+            pay = await self.payment_repo.get_by_provider_ref(tx_ref)
+            # Payments opened through /chapa/initialize settle from their own row.
+            if pay is not None and (
+                pay.payment_method == WALLET_TOPUP_METHOD
+                if purpose_clean == "wallet"
+                else booking_id is not None and pay.booking_id == booking_id
+            ):
+                return await ChapaConfirmService(self.db).confirm(
+                    tx_ref,
+                    ctx=ctx,
+                    remaining_balance=remaining_balance,
+                    extra_payment=extra_payment,
+                    http=http,
+                )
 
         chapa = await chapa_client.verify_tx_ref(tx_ref, http=http)
         if purpose_clean == "wallet":

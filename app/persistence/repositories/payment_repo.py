@@ -26,6 +26,10 @@ class PaymentRepository(BaseRepository[Payment, Payment]):
         res = await self.session.execute(stmt)
         return res.scalar_one_or_none()
 
+    async def lock(self, payment: Payment) -> None:
+        """Lock the row and reload it, so a concurrent confirmation is visible."""
+        await self.session.refresh(payment, with_for_update=True)
+
     async def list_for_booking(self, booking_id: UUID) -> list[Payment]:
         stmt = (
             select(Payment)
@@ -57,7 +61,7 @@ class PaymentRepository(BaseRepository[Payment, Payment]):
     async def create_payment(
         self,
         *,
-        booking_id: UUID,
+        booking_id: UUID | None,
         customer_id: UUID,
         amount: Decimal,
         payment_method: str,

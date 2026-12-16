@@ -22,7 +22,7 @@ class ChapaVerifyBody(MobileApiSchema):
 class ChapaInitializeRequest(MobileApiSchema):
     amount: float | None = None
     currency: str = "ETB"
-    email: str = "customer@example.com"
+    email: str | None = None
     first_name: str = Field(default="Customer", alias="firstName")
     last_name: str = Field(default="User", alias="lastName")
     phone_number: str | None = Field(default=None, alias="phoneNumber")
@@ -40,6 +40,13 @@ class ChapaInitializeResponse(MobileApiSchema):
     checkout_url: str = Field(serialization_alias="checkoutUrl")
     tx_ref: str = Field(serialization_alias="txRef")
     message: str | None = None
+    amount: float | None = None
+    base_amount: float | None = Field(default=None, serialization_alias="baseAmount")
+    fee_amount: float | None = Field(default=None, serialization_alias="feeAmount")
+
+
+class ChapaConfirmByRefRequest(MobileApiSchema):
+    tx_ref: str = Field(alias="txRef", min_length=6, max_length=120)
 
 
 class PaymentWriteResult(MobileApiSchema):

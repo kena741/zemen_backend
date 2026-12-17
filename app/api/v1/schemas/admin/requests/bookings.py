@@ -45,6 +45,18 @@ class UpdateBookingNoteRequest(BaseModel):
     admin_note: str | None = Field(default=None, alias="adminNote")
 
 
+class UpdateBookingClearanceRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    clearance_meta: dict[str, Any] | None = Field(default=None, alias="clearanceMeta")
+    hire_stage: Literal["upcoming", "testing", "hired", "cancelled"] | None = Field(
+        default=None, alias="hireStage"
+    )
+    testing_started_at: datetime | None = Field(default=None, alias="testingStartedAt")
+    testing_ends_at: datetime | None = Field(default=None, alias="testingEndsAt")
+    admin_note: str | None = Field(default=None, alias="adminNote")
+
+
 class InitiateBookingPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

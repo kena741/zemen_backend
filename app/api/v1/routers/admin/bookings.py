@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 BookingStatus = Literal[
@@ -27,6 +30,7 @@ from app.api.v1.schemas.admin.requests.bookings import (
     InitiateBookingPaymentRequest,
     RecollectBookingPaymentRequest,
     SettleBookingPaymentRequest,
+    UpdateBookingClearanceRequest,
     UpdateBookingNoteRequest,
     UpdateBookingStatusRequest,
     VerifyBookingPaymentRequest,
@@ -154,6 +158,194 @@ async def create_booking(
     return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(created))
 
 
+def _build_clearance_meta(
+    raw: Any, existing: dict[str, Any]
+) -> tuple[dict[str, Any], float] | None:
+    """Mirror lolelink-admin buildClearanceMeta for staging backend parity."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        salary = float(raw.get("providerSalary"))
+    except (TypeError, ValueError):
+        return None
+    if salary < 0:
+        return None
+    plan = "full" if raw.get("paymentPlan") == "full" else "half"
+    from_ereft = (
+        bool(raw.get("fromEreft"))
+        if isinstance(raw.get("fromEreft"), bool)
+        else bool(existing.get("fromEreft"))
+    )
+    platform_fee = 1000.0 if salary < 20000 else 2000.0
+    meta: dict[str, Any] = {
+        "providerSalary": round(salary, 2),
+        "paymentPlan": plan,
+        "fromEreft": from_ereft,
+        "customerMonthly": round(salary + platform_fee, 2),
+        "platformFee": platform_fee,
+        "agreementFeeFirstMonth": round(salary * (0.30 if from_ereft else 0.15), 2),
+    }
+    if isinstance(existing.get("reminderLog"), dict):
+        meta["reminderLog"] = existing["reminderLog"]
+    return meta, platform_fee
+
+
+def _missing_column_name(exc: Exception) -> str | None:
+    """Return the missing column name for PostgreSQL undefined_column (42703)."""
+    orig = getattr(exc, "orig", exc)
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if sqlstate != "42703":
+        return None
+    message = str(exc)
+    for column in (
+        "clearanceMeta",
+        "adminCommission",
+        "hire_stage",
+        "testing_started_at",
+        "testing_ends_at",
+        "hire_cancelled_from",
+    ):
+        if column in message:
+            return column
+    return "unknown"
+
+
+async def _load_clearance_meta(db: AsyncSession, booking_id: UUID) -> dict[str, Any] | None:
+    """Read clearanceMeta without touching the ORM model (older DBs may lack the column)."""
+    try:
+        async with db.begin_nested():
+            res = await db.execute(
+                text('select "clearanceMeta" from booked_service where id = :id'),
+                {"id": booking_id},
+            )
+            value = res.scalar_one_or_none()
+    except Exception as exc:
+        if _missing_column_name(exc) == "clearanceMeta":
+            return None
+        raise
+    if isinstance(value, str):
+        value = json.loads(value)
+    return value if isinstance(value, dict) else None
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return None if value is None else str(value)
+
+
+async def _update_booking_hire_stage(
+    db: AsyncSession,
+    booking_id: UUID,
+    body: UpdateBookingClearanceRequest,
+    ctx: CanWriteBookings,
+) -> dict[str, Any]:
+    """Move a booking on the hire pipeline (upcoming → testing → hired)."""
+    try:
+        async with db.begin_nested():
+            res = await db.execute(
+                text(
+                    "select hire_stage, testing_started_at, testing_ends_at, "
+                    "hire_cancelled_from, admin_note from booked_service where id = :id"
+                ),
+                {"id": booking_id},
+            )
+            row = res.mappings().first()
+    except Exception as exc:
+        column = _missing_column_name(exc)
+        if column:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"booked_service.{column} column is missing: "
+                    "run migration 0017_booking_hire_stage"
+                ),
+            ) from exc
+        raise
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    patch: dict[str, Any] = {}
+    stage = body.hire_stage
+    if stage == "testing":
+        patch["hire_stage"] = "testing"
+        if not (row["testing_started_at"] and row["testing_ends_at"]):
+            if body.testing_started_at is None and body.testing_ends_at is None:
+                now = datetime.now(timezone.utc)
+                patch["testing_started_at"] = now
+                patch["testing_ends_at"] = now + timedelta(days=2)
+    elif stage == "cancelled":
+        patch["hire_stage"] = "cancelled"
+        patch["hire_cancelled_from"] = (
+            row["hire_stage"]
+            if row["hire_stage"] in ("upcoming", "testing", "hired")
+            else "upcoming"
+        )
+    elif stage is not None:
+        patch["hire_stage"] = stage
+    if body.testing_started_at is not None:
+        patch["testing_started_at"] = body.testing_started_at
+    if body.testing_ends_at is not None:
+        patch["testing_ends_at"] = body.testing_ends_at
+    note = (body.admin_note or "").strip()
+    if note:
+        prev = (row["admin_note"] or "").strip()
+        patch["admin_note"] = f"{prev}\n{note}" if prev else note
+
+    if not patch:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="No hire fields to update"
+        )
+
+    set_clause = ", ".join(f"{column} = :{column}" for column in patch)
+    try:
+        async with db.begin_nested():
+            res = await db.execute(
+                text(f"update booked_service set {set_clause} where id = :id"),
+                {"id": booking_id, **patch},
+            )
+            if not res.rowcount:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found"
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        column = _missing_column_name(exc)
+        if column:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"booked_service.{column} column is missing: "
+                    "run migration 0017_booking_hire_stage"
+                ),
+            ) from exc
+        raise
+
+    await AdminAuditService(ActivityLogRepository(db)).log_action(
+        action="booking.hire_stage.update",
+        resource_type="booking",
+        resource_id=str(booking_id),
+        summary="Updated booking hire pipeline",
+        metadata={key: str(value) for key, value in patch.items()},
+        ctx=ctx,
+    )
+    return {
+        "data": {
+            "id": str(booking_id),
+            "hireStage": patch.get("hire_stage", row["hire_stage"]),
+            "testingStartedAt": _iso(
+                patch.get("testing_started_at", row["testing_started_at"])
+            ),
+            "testingEndsAt": _iso(patch.get("testing_ends_at", row["testing_ends_at"])),
+            "hireCancelledFrom": patch.get(
+                "hire_cancelled_from", row["hire_cancelled_from"]
+            ),
+            "adminNote": patch.get("admin_note", row["admin_note"]),
+        }
+    }
+
+
 @router.get(
     "/bookings/{booking_id}",
     response_model=BookingSingleResponse,
@@ -167,7 +359,80 @@ async def get_booking(
 ) -> BookingSingleResponse:
     service = _get_booking_service(db)
     booking = await service.get_booking(booking_id)
-    return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(booking))
+    item = BookingDetailResponseItem.model_validate(booking)
+    clearance_meta = await _load_clearance_meta(db, booking_id)
+    if clearance_meta is not None:
+        item = item.model_copy(update={"clearance_meta": clearance_meta})
+    return BookingSingleResponse(data=item)
+
+
+@router.patch(
+    "/bookings/{booking_id}",
+    operation_id="admin_bookings_update_clearance",
+    summary="Save provider clearance (salary + payment plan) on a booking",
+)
+async def update_booking_clearance(
+    booking_id: UUID,
+    body: UpdateBookingClearanceRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    has_hire = (
+        body.hire_stage is not None
+        or body.testing_started_at is not None
+        or body.testing_ends_at is not None
+    )
+    if has_hire and body.clearance_meta is None:
+        return await _update_booking_hire_stage(db, booking_id, body, ctx)
+    existing = await _load_clearance_meta(db, booking_id) or {}
+    built = _build_clearance_meta(body.clearance_meta, existing)
+    if built is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="clearanceMeta.providerSalary is required",
+        )
+    meta, platform_fee = built
+    plan = meta["paymentPlan"]
+
+    try:
+        async with db.begin_nested():
+            res = await db.execute(
+                text(
+                    'update booked_service set "clearanceMeta" = cast(:meta as jsonb), '
+                    '"adminCommission" = :fee where id = :id'
+                ),
+                {"meta": json.dumps(meta), "fee": platform_fee, "id": booking_id},
+            )
+            if not res.rowcount:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found"
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        column = _missing_column_name(exc)
+        if column:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"booked_service.{column} column is missing in this database",
+            ) from exc
+        raise
+
+    await AdminAuditService(ActivityLogRepository(db)).log_action(
+        action="booking.clearance.update",
+        resource_type="booking",
+        resource_id=str(booking_id),
+        summary="Updated booking provider clearance",
+        metadata={"paymentPlan": plan, "providerSalary": meta["providerSalary"]},
+        ctx=ctx,
+    )
+    return {
+        "data": {
+            "id": str(booking_id),
+            "clearanceMeta": meta,
+            "adminCommission": platform_fee,
+        }
+    }
 
 
 @router.patch(

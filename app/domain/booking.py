@@ -33,6 +33,11 @@ class BookingDetailDomain:
     booking_address: dict[str, Any] | None = None
     admin_commission: float | None = None
     admin_note: str | None = None
+    hire_stage: str | None = None
+    testing_started_at: datetime | None = None
+    testing_ends_at: datetime | None = None
+    hire_cancelled_from: str | None = None
+    needs_discussion: bool = False
     is_archived: bool = False
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 

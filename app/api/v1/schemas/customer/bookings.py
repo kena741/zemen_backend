@@ -31,6 +31,8 @@ class CustomerBookingCreate(MobileApiSchema):
     quantity: int = Field(default=1, ge=1)
     coupon: str | None = None
     payment_type: str | None = None
+    post_job: bool = False
+    post_job_payment: bool = False
 
     @field_validator("coupon", "description", "payment_type", mode="before")
     @classmethod

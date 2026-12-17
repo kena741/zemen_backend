@@ -333,3 +333,87 @@ async def test_customer_create_booking_rejects_past_date_and_unactivated_provide
         },
     )
     assert unpaid_resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_customer_booking_notifications_wait_for_payment_except_post_job(
+    customer_client,
+    seed_provider,
+    seed_service,
+    db_session: AsyncSession,
+):
+    from app.persistence.sqlalchemy.models.social import Notification
+
+    ac, cust = customer_client
+    prov, _, _, _ = await seed_provider(activation_paid=True)
+    svc = await seed_service(provider_id=prov.id, price=Decimal("400.00"))
+    cust.wallet_amount = Decimal("2000.00")
+    await db_session.flush()
+
+    # 1. Standard prepaid booking: no provider notification at creation
+    prepaid_resp = await ac.post(
+        "/api/v1/customers/me/bookings",
+        json={
+            "serviceId": str(svc.id),
+            "bookingDate": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "bookingAddress": {"city": "Addis Ababa"},
+        },
+    )
+    assert prepaid_resp.status_code == 201, prepaid_resp.text
+    prepaid_id = prepaid_resp.json()["id"]
+
+    notifs_before = (
+        await db_session.execute(
+            select(Notification).where(Notification.booking_id == prepaid_id)
+        )
+    ).scalars().all()
+    assert notifs_before == []
+
+    # Paying sends single combined booking_created to provider + booking_payment_confirmed to customer
+    pay_resp = await ac.post(f"/api/v1/customers/me/bookings/{prepaid_id}/pay-wallet")
+    assert pay_resp.status_code == 200
+    notifs_after = (
+        await db_session.execute(
+            select(Notification).where(Notification.booking_id == prepaid_id)
+        )
+    ).scalars().all()
+    assert sorted((n.recipient_role, n.type) for n in notifs_after) == [
+        ("customer", "booking_payment_confirmed"),
+        ("provider", "booking_created"),
+    ]
+
+    # 2. postJob=True booking: provider IS notified immediately at creation
+    post_resp = await ac.post(
+        "/api/v1/customers/me/bookings",
+        json={
+            "serviceId": str(svc.id),
+            "bookingDate": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+            "bookingAddress": {"city": "Addis Ababa"},
+            "postJob": True,
+        },
+    )
+    assert post_resp.status_code == 201, post_resp.text
+    post_id = post_resp.json()["id"]
+
+    post_notifs_before = (
+        await db_session.execute(
+            select(Notification).where(Notification.booking_id == post_id)
+        )
+    ).scalars().all()
+    assert [(n.recipient_role, n.type) for n in post_notifs_before] == [
+        ("provider", "booking_created"),
+    ]
+
+    # Paying postJob booking sends booking_payment_received (not duplicate booking_created)
+    post_pay = await ac.post(f"/api/v1/customers/me/bookings/{post_id}/pay-wallet")
+    assert post_pay.status_code == 200
+    post_notifs_after = (
+        await db_session.execute(
+            select(Notification).where(Notification.booking_id == post_id)
+        )
+    ).scalars().all()
+    assert sorted((n.recipient_role, n.type) for n in post_notifs_after) == [
+        ("customer", "booking_payment_confirmed"),
+        ("provider", "booking_created"),
+        ("provider", "booking_payment_received"),
+    ]

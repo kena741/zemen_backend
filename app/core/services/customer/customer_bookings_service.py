@@ -162,6 +162,7 @@ class CustomerBookingsService:
             booking_date,
         )
         service_details = build_service_details_snapshot(service, breakdown)
+        is_post_job = bool(payload.get("post_job") or payload.get("post_job_payment") or False)
         return {
             "id": uuid4(),
             "customer_id": customer_id,
@@ -188,7 +189,8 @@ class CustomerBookingsService:
             "payment_status": "pending_payment",
             "payment_completed": False,
             "pre_payment_extra_charge_payment": False,
-            "post_job_payment": False,
+            "post_job": is_post_job,
+            "post_job_payment": is_post_job,
             "provider_myself": False,
             "is_archived": False,
             "next_cycle_due": False,
@@ -233,17 +235,18 @@ class CustomerBookingsService:
         )
         created = await self.booking_repo.upsert_booking(booking_data)
         service_label = created.service_name or service.service_name or "your service"
-        await notify_booking_event(
-            self.notification_service,
-            booking_id=created.id,
-            provider_id=created.provider_id,
-            user_id=created.provider_user_id,
-            sender_id=created.customer_user_id,
-            recipient_role="provider",
-            notif_type="booking_created",
-            title="New Booking Request",
-            body=f"New booking received for {service_label}.",
-        )
+        if created.post_job or created.post_job_payment:
+            await notify_booking_event(
+                self.notification_service,
+                booking_id=created.id,
+                provider_id=created.provider_id,
+                user_id=created.provider_user_id,
+                sender_id=created.customer_user_id,
+                recipient_role="provider",
+                notif_type="booking_created",
+                title="New Booking Request",
+                body=f"New booking received for {service_label}.",
+            )
         return created
 
     async def _get_owned_booking_for_transition(

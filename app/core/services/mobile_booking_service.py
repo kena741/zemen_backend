@@ -72,21 +72,22 @@ class MobileBookingService:
         created = await self.booking_repo.upsert_booking(data)
         service_label = created.service_name or "your service"
         if actor_role == "customer" or actor_customer_id:
-            await notify_booking_event(
-                self.notification_service,
-                booking_id=created.id,
-                provider_id=created.provider_id,
-                user_id=created.provider_user_id,
-                sender_id=actor_user_id,
-                recipient_role="provider",
-                notif_type="booking_updated" if is_update else "booking_created",
-                title="Booking Updated" if is_update else "New Booking Request",
-                body=(
-                    f"Booking for {service_label} was updated."
-                    if is_update
-                    else f"New booking received for {service_label}."
-                ),
-            )
+            if is_update or created.post_job or created.post_job_payment:
+                await notify_booking_event(
+                    self.notification_service,
+                    booking_id=created.id,
+                    provider_id=created.provider_id,
+                    user_id=created.provider_user_id,
+                    sender_id=actor_user_id,
+                    recipient_role="provider",
+                    notif_type="booking_updated" if is_update else "booking_created",
+                    title="Booking Updated" if is_update else "New Booking Request",
+                    body=(
+                        f"Booking for {service_label} was updated."
+                        if is_update
+                        else f"New booking received for {service_label}."
+                    ),
+                )
         elif created.customer_id:
             await notify_booking_event(
                 self.notification_service,

@@ -56,6 +56,7 @@ class BookingPaymentService:
         payment_method: str,
         remaining_balance: bool,
         extra_payment: bool,
+        is_initial_prepaid: bool = False,
     ) -> None:
         service_label = getattr(booking, "service_name", None) or "your booking"
         provider_id = getattr(booking, "provider_id", None)
@@ -64,16 +65,28 @@ class BookingPaymentService:
         extra = {"payment_method": payment_method, "phase": phase, "amount": str(paid_amount)}
 
         if provider_id is not None:
-            await notify_booking_event(
-                self.notification_service,
-                booking_id=booking.id,
-                provider_id=provider_id,
-                recipient_role="provider",
-                notif_type="booking_payment_received",
-                title="Booking Payment Received",
-                body=f"Payment of {amount_str} received for {service_label}.",
-                extra_data=extra,
-            )
+            if is_initial_prepaid:
+                await notify_booking_event(
+                    self.notification_service,
+                    booking_id=booking.id,
+                    provider_id=provider_id,
+                    recipient_role="provider",
+                    notif_type="booking_created",
+                    title="New Booking Request",
+                    body=f"New paid booking received for {service_label} ({amount_str}).",
+                    extra_data={**extra, "paid": True},
+                )
+            else:
+                await notify_booking_event(
+                    self.notification_service,
+                    booking_id=booking.id,
+                    provider_id=provider_id,
+                    recipient_role="provider",
+                    notif_type="booking_payment_received",
+                    title="Booking Payment Received",
+                    body=f"Payment of {amount_str} received for {service_label}.",
+                    extra_data=extra,
+                )
         if customer_id is not None:
             await notify_booking_event(
                 self.notification_service,
@@ -247,6 +260,10 @@ class BookingPaymentService:
                 detail="Customer not resolved for booking payment",
             )
 
+        was_previously_paid = bool(booking.payment_completed)
+        is_post_job = bool(
+            getattr(booking, "post_job", False) or getattr(booking, "post_job_payment", False)
+        )
         self.apply_paid_booking_state(
             booking,
             paid_amount=paid_amount,
@@ -274,6 +291,12 @@ class BookingPaymentService:
             payment_method=payment_method,
             remaining_balance=remaining_balance,
             extra_payment=extra_payment,
+            is_initial_prepaid=(
+                not was_previously_paid
+                and not remaining_balance
+                and not extra_payment
+                and not is_post_job
+            ),
         )
         return {
             "status": "success",
@@ -352,6 +375,10 @@ class BookingPaymentService:
                 provider="wallet",
             )
 
+        was_previously_paid = bool(booking.payment_completed)
+        is_post_job = bool(
+            getattr(booking, "post_job", False) or getattr(booking, "post_job_payment", False)
+        )
         self.apply_paid_booking_state(
             booking,
             paid_amount=amount,
@@ -374,6 +401,12 @@ class BookingPaymentService:
             payment_method="wallet",
             remaining_balance=remaining_balance,
             extra_payment=extra_payment,
+            is_initial_prepaid=(
+                not was_previously_paid
+                and not remaining_balance
+                and not extra_payment
+                and not is_post_job
+            ),
         )
         return {
             "ok": True,

@@ -69,16 +69,32 @@ async def test_customer_bookings_notifications():
     booking_repo = MagicMock()
     booking_repo.session = MagicMock()
     booking_repo.upsert_booking = AsyncMock(
-        return_value=BookingDomain(
-            id=bid,
-            provider_id=pid,
-            customer_id=cid,
-            service_id=sid,
-            service_name="AC Cleaning",
-            customer_user_id=cust_uid,
-            provider_user_id=prov_uid,
-            status="pending",
-        )
+        side_effect=[
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                service_id=sid,
+                service_name="AC Cleaning",
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                status="pending",
+                post_job=False,
+                post_job_payment=False,
+            ),
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                service_id=sid,
+                service_name="AC Cleaning",
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                status="pending",
+                post_job=True,
+                post_job_payment=True,
+            ),
+        ]
     )
     booking_repo.get_by_id = AsyncMock(
         return_value=BookingDomain(
@@ -145,12 +161,25 @@ async def test_customer_bookings_notifications():
         notification_service=notif,
     )
 
+    # Prepaid booking creation does NOT notify provider until payment completes
     await svc.create_booking(
         cid,
         {
             "service_id": sid,
             "booking_date": datetime.now(timezone.utc) + timedelta(hours=2),
             "booking_address": {"city": "Addis Ababa"},
+        },
+    )
+    assert notif.notify_user.await_count == 0
+
+    # Post-job booking creation DOES notify provider immediately
+    await svc.create_booking(
+        cid,
+        {
+            "service_id": sid,
+            "booking_date": datetime.now(timezone.utc) + timedelta(hours=2),
+            "booking_address": {"city": "Addis Ababa"},
+            "post_job": True,
         },
     )
     await svc.cancel_booking(cid, bid, reason="Changed plans")
@@ -267,7 +296,8 @@ async def test_mobile_booking_and_offer_notifications():
 
     booking_repo = AsyncMock()
     booking_repo.upsert_booking.side_effect = [
-        BookingDomain(id=bid, provider_id=pid, customer_id=cid, service_name="Painting"),
+        BookingDomain(id=bid, provider_id=pid, customer_id=cid, service_name="Painting", post_job=False),
+        BookingDomain(id=bid, provider_id=pid, customer_id=cid, service_name="Painting", post_job=True),
         BookingDomain(id=bid, provider_id=pid, customer_id=cid, service_name="Painting"),
         BookingDomain(id=bid, provider_id=pid, customer_id=cid, service_name="Custom Offer"),
     ]
@@ -277,10 +307,20 @@ async def test_mobile_booking_and_offer_notifications():
         provider_repo=AsyncMock(),
         notification_service=notif,
     )
+    # Prepaid create -> no provider notification on create
     await mobile_svc.create_or_update_booking(
         actor_user_id=actor_uid,
         actor_role="customer",
         payload={"provider_id": pid, "service_name": "Painting"},
+        actor_customer_id=cid,
+    )
+    assert notif.notify_user.await_count == 0
+
+    # Post-job create -> notifies provider immediately
+    await mobile_svc.create_or_update_booking(
+        actor_user_id=actor_uid,
+        actor_role="customer",
+        payload={"provider_id": pid, "service_name": "Painting", "post_job": True},
         actor_customer_id=cid,
     )
     await mobile_svc.create_or_update_booking(
@@ -366,6 +406,39 @@ async def test_payment_and_settlement_notifications():
     )
     pay_calls = [c.kwargs for c in pay_notif.notify_user.await_args_list]
     assert [(c["notif_type"], c["recipient_role"]) for c in pay_calls] == [
+        ("booking_created", "provider"),
+        ("booking_payment_confirmed", "customer"),
+    ]
+    assert "200.00 ETB" in pay_calls[0]["body"]
+
+    # 1b. Post-job payment completion sends booking_payment_received (not duplicate booking_created)
+    post_job_notif = _make_notif_service()
+    post_job_booking = SimpleNamespace(
+        **{
+            **booking.__dict__,
+            "payment_completed": False,
+            "payment_status": "pending_payment",
+            "post_job": True,
+            "post_job_payment": True,
+        }
+    )
+    post_pay_svc = BookingPaymentService(
+        MagicMock(),
+        booking_repo=booking_repo,
+        payment_repo=payment_repo,
+        customer_repo=MagicMock(),
+        notification_service=post_job_notif,
+    )
+    await post_pay_svc.apply_booking_payment(
+        booking=post_job_booking,
+        customer_id=cid,
+        tx_ref="bkg-test-post-1",
+        paid_amount=Decimal("200.00"),
+        payment_method="chapa",
+        provider="chapa",
+    )
+    post_calls = [c.kwargs for c in post_job_notif.notify_user.await_args_list]
+    assert [(c["notif_type"], c["recipient_role"]) for c in post_calls] == [
         ("booking_payment_received", "provider"),
         ("booking_payment_confirmed", "customer"),
     ]

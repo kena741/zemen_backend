@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -28,7 +29,7 @@ class ProviderItemResponse(BaseModel):
     location: dict[str, Any] | None = None
     slug: str | None = None
     user_type: str | None = Field(default=None, serialization_alias="userType")
-    wallet_amount: str | None = Field(default="0", serialization_alias="walletAmount")
+    wallet_amount: Decimal | None = Field(default=Decimal("0"), serialization_alias="walletAmount")
     active: bool = True
     fcm_token: str | None = Field(default=None, serialization_alias="fcmToken")
     social_links: dict[str, Any] | list[Any] = Field(default_factory=dict, serialization_alias="socialLinks")
@@ -152,6 +153,8 @@ class ProviderBookingHistoryItemResponse(BaseModel):
 
 
 class ServiceHistoryStatsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
     total_bookings: int = Field(serialization_alias="totalBookings")
     completed_bookings: int = Field(serialization_alias="completedBookings")
     total_earnings: float = Field(serialization_alias="totalEarnings")
@@ -159,6 +162,8 @@ class ServiceHistoryStatsResponse(BaseModel):
 
 
 class RepeatCustomerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
     customer_id: UUID = Field(serialization_alias="customerId")
     customer_name: str = Field(serialization_alias="customerName")
     hire_count: int = Field(serialization_alias="hireCount")
@@ -173,6 +178,8 @@ class ProviderBookingHistoryResponse(BaseModel):
 
 
 class ProviderWalletStatsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
     count: int
     ledger_net: float = Field(serialization_alias="ledgerNet")
     stored_wallet_amount: float = Field(serialization_alias="storedWalletAmount")

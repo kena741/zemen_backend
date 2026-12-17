@@ -23,8 +23,19 @@ from app.persistence.sqlalchemy.models.identity import Customer
 class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHistoryItemDomain]):
     model = BookedService
 
-    def to_domain(self, entity: BookedService) -> ProviderBookingHistoryItemDomain:
-        cust_name = f"{entity.first_name} {entity.last_name}".strip()
+    @staticmethod
+    def _customer_name(customer: Customer | None) -> str:
+        if customer is None:
+            return "Customer"
+        name = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+        return name or "Customer"
+
+    def to_domain(
+        self,
+        entity: BookedService,
+        *,
+        customer: Customer | None = None,
+    ) -> ProviderBookingHistoryItemDomain:
         amt = float(entity.total_amount or entity.price or 0)
         is_past = bool(entity.description and entity.description.startswith("[Past hire]"))
         return ProviderBookingHistoryItemDomain(
@@ -37,7 +48,7 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
             created_at=entity.created_at,
             booking_date=entity.booking_date,
             customer_id=entity.customer_id,
-            customer_name=cust_name or "Customer",
+            customer_name=self._customer_name(customer),
             is_past_hire=is_past,
             note=entity.description,
             follow_up=entity.admin_note,
@@ -51,7 +62,8 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
         list[RepeatCustomerDomain],
     ]:
         stmt = (
-            select(self.model)
+            select(self.model, Customer)
+            .outerjoin(Customer, self.model.customer_id == Customer.id)
             .where(
                 self.model.provider_id == provider_id,
                 self.model.is_archived.is_(False),
@@ -59,23 +71,23 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
             .order_by(self.model.created_at.desc())
         )
         res = await self.session.execute(stmt)
-        entities = res.scalars().all()
+        rows = res.all()
 
         # Count occurrences per customer to determine prior completed count & repeat customers
         customer_counts: Counter[UUID] = Counter()
         customer_names: dict[UUID, str] = {}
-        for e in entities:
+        for e, cust in rows:
             if e.customer_id:
                 customer_counts[e.customer_id] += 1
                 if e.customer_id not in customer_names:
-                    customer_names[e.customer_id] = f"{e.first_name} {e.last_name}".strip() or "Customer"
+                    customer_names[e.customer_id] = self._customer_name(cust)
 
         items: list[ProviderBookingHistoryItemDomain] = []
         total_completed = 0
         total_earnings = 0.0
 
-        for e in entities:
-            domain = self.to_domain(e)
+        for e, cust in rows:
+            domain = self.to_domain(e, customer=cust)
             hire_cnt = customer_counts.get(e.customer_id, 0) if e.customer_id else 0
             domain.hired_before = hire_cnt > 1
             domain.prior_completed_count = max(0, hire_cnt - 1)
@@ -84,7 +96,7 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
                 total_earnings += float(domain.amount)
             items.append(domain)
 
-        total_bookings = len(entities)
+        total_bookings = len(rows)
         repeat_count = sum(1 for cnt in customer_counts.values() if cnt > 1)
         unique_customers = len(customer_counts)
         repeat_rate = (repeat_count / unique_customers * 100.0) if unique_customers > 0 else 0.0
@@ -121,30 +133,11 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
         now = datetime.now(timezone.utc)
         desc = f"[Past hire] {note}".strip() if note else "[Past hire] Logged by admin"
 
-        first_name = "Walk-in"
-        last_name = "Customer"
-        phone = "+251900000000"
-        email = None
-        if customer_id:
-            cust_res = await self.session.execute(
-                select(Customer).where(Customer.id == customer_id)
-            )
-            cust = cust_res.scalar_one_or_none()
-            if cust:
-                first_name = cust.first_name or first_name
-                last_name = cust.last_name or last_name
-                phone = cust.phone_number or phone
-                email = cust.email
-
         booking = BookedService(
             id=uuid4(),
             provider_id=provider_id,
             customer_id=customer_id,
             service_id=service_id,
-            first_name=first_name,
-            last_name=last_name,
-            phone_number=phone,
-            email=email,
             price=Decimal(str(amount)),
             total_amount=Decimal(str(amount)),
             quantity=1,

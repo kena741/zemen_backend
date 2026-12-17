@@ -6,8 +6,9 @@ from uuid import uuid4
 import pytest
 
 from app.core.security.admin_deps import AdminContext
-from app.persistence.sqlalchemy.models.finance import ProviderPaymentMethod
-from app.persistence.sqlalchemy.models.identity import Provider
+from app.persistence.sqlalchemy.models.booking import BookedService
+from app.persistence.sqlalchemy.models.finance import ProviderPaymentMethod, WalletTransaction
+from app.persistence.sqlalchemy.models.identity import Customer, Provider
 from .conftest import ApiTestDbSession
 
 
@@ -139,4 +140,119 @@ def test_nav_action_counts(api_client, super_admin_context):
     res = client.get("/api/v1/admin/nav-action-counts")
     assert res.status_code == 200
     assert res.json()["counts"]["/admin/verify-documents"] == 5
+
+
+def test_list_provider_bookings_serializes_stats_and_repeat_customers(
+    api_client, super_admin_context
+):
+    prov_id = uuid4()
+    cust_id = uuid4()
+    now = datetime.now(timezone.utc)
+    mock_provider = Provider(
+        id=prov_id,
+        user_id=uuid4(),
+        first_name="Test",
+        last_name="Provider",
+        active=True,
+        verified_subcategory_ids=[],
+        created_at=now,
+        updated_at=now,
+    )
+    customer = Customer(
+        id=cust_id,
+        user_id=uuid4(),
+        first_name="Abebe",
+        last_name="Bikila",
+        active=True,
+        created_at=now,
+        updated_at=now,
+    )
+    bookings = [
+        (
+            BookedService(
+                id=uuid4(),
+                provider_id=prov_id,
+                customer_id=cust_id,
+                service_name="Plumbing",
+                status="completed",
+                payment_status="payment_completed",
+                payment_completed=True,
+                price=200.0,
+                total_amount=200.0,
+                quantity=1,
+                tax_list=[],
+                booking_date=now,
+                created_at=now,
+                is_archived=False,
+            ),
+            customer,
+        ),
+        (
+            BookedService(
+                id=uuid4(),
+                provider_id=prov_id,
+                customer_id=cust_id,
+                service_name="Plumbing",
+                status="pending",
+                payment_status="pending_payment",
+                payment_completed=False,
+                price=150.0,
+                total_amount=150.0,
+                quantity=1,
+                tax_list=[],
+                booking_date=now,
+                created_at=now,
+                is_archived=False,
+            ),
+            customer,
+        ),
+    ]
+    db = ApiTestDbSession(scalar_return=mock_provider, scalars_return=bookings)
+    client = api_client(admin_context=super_admin_context, db_session=db)
+
+    res = client.get(f"/api/v1/admin/providers/{prov_id}/bookings")
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["data"]) == 2
+    assert body["stats"] == {
+        "totalBookings": 2,
+        "completedBookings": 1,
+        "totalEarnings": 200.0,
+        "repeatCustomerRate": 100.0,
+    }
+    assert body["repeatCustomers"] == [
+        {
+            "customerId": str(cust_id),
+            "customerName": "Abebe Bikila",
+            "hireCount": 2,
+        }
+    ]
+
+
+def test_get_provider_wallet_transactions_serializes_stats(
+    api_client, super_admin_context
+):
+    prov_id = uuid4()
+    now = datetime.now(timezone.utc)
+    tx = WalletTransaction(
+        id=uuid4(),
+        provider_id=prov_id,
+        amount="250.00",
+        is_credit=True,
+        note="Booking payout",
+        created_date=now,
+    )
+    db = ApiTestDbSession(scalar_return="250.00", scalars_return=[tx])
+    client = api_client(admin_context=super_admin_context, db_session=db)
+
+    res = client.get(f"/api/v1/admin/providers/{prov_id}/wallet-transactions")
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["data"]) == 1
+    assert body["stats"] == {
+        "count": 1,
+        "ledgerNet": 250.0,
+        "storedWalletAmount": 250.0,
+        "ledgerMatchesStored": True,
+    }
 

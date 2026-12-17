@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.schemas.chat import (
     ChatArchiveBody,
     ChatBulkResult,
+    ChatEditBody,
     ChatInboxOut,
     ChatMessageOut,
     ChatMessageSend,
@@ -169,6 +170,29 @@ async def archive_conversation(
         archived=body.archive,
     )
     return ChatBulkResult(count=1 if updated else 0)
+
+
+@router.patch(
+    "/{peer_id}/messages/{chat_id}",
+    response_model=ChatMessageOut,
+    operation_id="chats_edit_message",
+    summary="Edit one message sent by the caller and sync conversation preview",
+)
+async def edit_message(
+    peer_id: str,
+    chat_id: str,
+    body: ChatEditBody,
+    ctx: RequireAuth,
+    service: Annotated[ChatService, Depends(get_chat_service)],
+) -> ChatMessageOut:
+    new_text = body.message if body.message is not None else body.body
+    row = await service.edit_message(
+        user_id=ctx.user_id,
+        peer_id=peer_id,
+        chat_id=chat_id,
+        message=new_text,
+    )
+    return ChatMessageOut.model_validate(row)
 
 
 @router.delete(

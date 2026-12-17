@@ -27,6 +27,7 @@ def test_chat_routes_require_auth():
     assert client.post(f"/api/v1/chats/{peer}/messages", json={"message": "hi"}).status_code == 401
     assert client.post(f"/api/v1/chats/{peer}/seen").status_code == 401
     assert client.post(f"/api/v1/chats/{peer}/archive", json={"archive": True}).status_code == 401
+    assert client.patch(f"/api/v1/chats/{peer}/messages/{uuid4()}", json={"message": "edit"}).status_code == 401
     assert client.delete(f"/api/v1/chats/{peer}").status_code == 401
 
 
@@ -47,6 +48,19 @@ def _make_chat_service(*, peer_uid, online: bool = False, tokens: list[str] | No
         insert_message=AsyncMock(return_value=msg_domain),
         get_user_fcm_tokens=AsyncMock(return_value=tokens or []),
         mark_messages_seen=AsyncMock(return_value=2),
+        edit_message=AsyncMock(
+            return_value=ChatMessageDomain(
+                id=msg_domain.id,
+                conversation_id=msg_domain.conversation_id,
+                sender_id=msg_domain.sender_id,
+                receiver_id=peer_uid,
+                message_type="text",
+                body="edited hello",
+                seen=False,
+                created_at=msg_domain.created_at,
+                updated_at=datetime.now(timezone.utc),
+            )
+        ),
         delete_message=AsyncMock(return_value=(msg_domain.id, msg_domain.conversation_id, peer_uid)),
     )
     realtime = SimpleNamespace(
@@ -137,6 +151,35 @@ def test_mark_seen_and_delete_broadcast_realtime():
     deleted = asyncio.run(svc.delete_message(user_id=user_id, peer_id=str(peer_id), chat_id="m1"))
     assert deleted is True
     assert realtime.send_to_users.await_args.args[1] == "chat.message.deleted"
+
+
+def test_edit_message_validation_and_broadcast_realtime():
+    user_id = uuid4()
+    peer_id = uuid4()
+    svc, repo, realtime, _ = _make_chat_service(peer_uid=peer_id, online=True)
+
+    with pytest.raises(ValidationError):
+        asyncio.run(svc.edit_message(user_id=user_id, peer_id=str(peer_id), chat_id="m1", message="   "))
+
+    with pytest.raises(ValidationError):
+        asyncio.run(svc.edit_message(user_id=user_id, peer_id=str(peer_id), chat_id="  ", message="hi"))
+
+    svc_self, _, _, _ = _make_chat_service(peer_uid=user_id)
+    with pytest.raises(ValidationError):
+        asyncio.run(svc_self.edit_message(user_id=user_id, peer_id=str(user_id), chat_id="m1", message="hi"))
+
+    updated = asyncio.run(
+        svc.edit_message(user_id=user_id, peer_id=str(peer_id), chat_id="m1", message="edited hello")
+    )
+    assert updated.body == "edited hello"
+    repo.edit_message.assert_awaited_once_with(
+        user_id=user_id,
+        peer_id=peer_id,
+        chat_id="m1",
+        body="edited hello",
+    )
+    assert realtime.send_to_users.await_args.args[1] == "chat.message.updated"
+    assert realtime.send_to_users.await_args.args[2]["body"] == "edited hello"
 
 
 def test_ws_rejects_missing_or_invalid_token():

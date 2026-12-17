@@ -152,7 +152,9 @@ async def test_notifications_scoping_and_push_auth(
     client: AsyncClient,
     seed_customer,
     seed_provider,
+    monkeypatch,
 ):
+    monkeypatch.setattr("app.core.notifications.fcm.get_firebase_app", lambda: None)
     cust, _, _, c_token = await seed_customer()
     prov, _, _, _ = await seed_provider()
     c_headers = {"Authorization": f"Bearer {c_token}"}

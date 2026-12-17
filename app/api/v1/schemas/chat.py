@@ -24,6 +24,7 @@ class ChatMessageOut(MobileApiSchema):
     read_at: datetime | None = Field(default=None, serialization_alias="readAt")
     type: str = "text"
     timestamp: datetime
+    updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
 
 
 class ChatInboxOut(MobileApiSchema):
@@ -64,6 +65,11 @@ class ChatSendBody(MobileApiSchema):
     sender_id: str | None = Field(default=None, alias="senderId")
     chat_id: str | None = Field(default=None, alias="chatID")
     booking_id: UUID | None = Field(default=None, alias="bookingId")
+
+
+class ChatEditBody(MobileApiSchema):
+    message: str | None = Field(default=None, max_length=10000)
+    body: str | None = Field(default=None, max_length=10000)
 
 
 class ChatArchiveBody(MobileApiSchema):

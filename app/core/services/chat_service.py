@@ -32,6 +32,7 @@ def _serialize_message_event(msg: ChatMessageDomain) -> dict[str, Any]:
         "seen": msg.seen,
         "readAt": msg.read_at.isoformat() if msg.read_at else None,
         "timestamp": msg.created_at.isoformat(),
+        "updatedAt": msg.updated_at.isoformat(),
     }
 
 
@@ -180,6 +181,41 @@ class ChatService:
 
     async def get_unread_count(self, user_id: UUID) -> int:
         return await self.chat_repo.count_unread_messages(user_id=user_id)
+
+    async def edit_message(
+        self,
+        user_id: UUID,
+        peer_id: str | UUID,
+        chat_id: str,
+        message: str | None = None,
+    ) -> ChatMessageDomain:
+        """Edit an existing message's text body and broadcast the update."""
+        clean_body = (message or "").strip() or None
+        if not clean_body:
+            raise ValidationError("Message text must be provided.")
+        clean_chat_id = (chat_id or "").strip()
+        if not clean_chat_id:
+            raise ValidationError("chat_id is required.")
+
+        peer_user_id = await self._resolve_peer(peer_id)
+        if user_id == peer_user_id:
+            raise ValidationError("Cannot edit message in self conversation.")
+
+        msg = await self.chat_repo.edit_message(
+            user_id=user_id,
+            peer_id=peer_user_id,
+            chat_id=clean_chat_id,
+            body=clean_body,
+        )
+        try:
+            await self.realtime.send_to_users(
+                [user_id, peer_user_id],
+                "chat.message.updated",
+                _serialize_message_event(msg),
+            )
+        except Exception as exc:
+            logger.warning("Realtime chat.message.updated broadcast failed: %s", exc)
+        return msg
 
     async def delete_message(self, user_id: UUID, peer_id: str | UUID, chat_id: str) -> bool:
         peer_user_id = await self._resolve_peer(peer_id)

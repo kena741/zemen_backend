@@ -130,7 +130,29 @@ async def test_chats_full_conversation_lifecycle(
     p_inbox = await client.get("/api/v1/chats/inbox", headers=p_headers)
     assert len(p_inbox.json()["items"]) == 1
 
-    # 6. Provider cannot delete customer's message (403), customer can
+    # 6. Provider cannot edit or delete customer's message (403), customer can edit
+    forbidden_edit = await client.patch(
+        f"/api/v1/chats/{cust.id}/messages/{msg_data['id']}",
+        json={"message": "Hacked edit"},
+        headers=p_headers,
+    )
+    assert forbidden_edit.status_code == 403
+
+    edit_resp = await client.patch(
+        f"/api/v1/chats/{receiver_id}/messages/{msg_data['id']}",
+        json={"message": "Hello, are you free tomorrow morning?"},
+        headers=c_headers,
+    )
+    assert edit_resp.status_code == 200
+    edited_data = edit_resp.json()
+    assert edited_data["id"] == msg_data["id"]
+    assert edited_data["message"] == "Hello, are you free tomorrow morning?"
+    assert edited_data["body"] == "Hello, are you free tomorrow morning?"
+    assert edited_data["updatedAt"] is not None
+
+    p_inbox_edited = await client.get("/api/v1/chats/inbox", headers=p_headers)
+    assert p_inbox_edited.json()["items"][0]["lastMessage"] == "Hello, are you free tomorrow morning?"
+
     forbidden_del = await client.delete(
         f"/api/v1/chats/{cust.id}/messages/{msg_data['id']}", headers=p_headers
     )

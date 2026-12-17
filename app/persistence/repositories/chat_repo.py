@@ -450,13 +450,15 @@ class ChatRepository:
         await self.session.commit()
         return bool(res.rowcount and res.rowcount > 0)
 
-    async def delete_message(
+    async def _get_owned_message(
         self,
         user_id: UUID,
         peer_id: UUID,
         chat_id: str,
-    ) -> tuple[UUID, UUID, UUID]:
-        """Soft-delete a message sent by `user_id` and sync conversation preview."""
+        *,
+        action: str,
+    ) -> tuple[ChatConversation, ChatMessage]:
+        """Fetch an active message in the conversation and verify sender ownership."""
         conv = await self.find_conversation(user_id, peer_id)
         if conv is None:
             raise EntityNotFoundError("Message", chat_id)
@@ -479,7 +481,38 @@ class ChatRepository:
         if msg is None:
             raise EntityNotFoundError("Message", chat_id)
         if msg.sender_id != user_id:
-            raise PermissionDeniedError("You can only delete your own messages.")
+            raise PermissionDeniedError(f"You can only {action} your own messages.")
+        return conv, msg
+
+    async def edit_message(
+        self,
+        user_id: UUID,
+        peer_id: UUID,
+        chat_id: str,
+        body: str,
+    ) -> ChatMessageDomain:
+        """Edit the body of a message sent by `user_id` and sync conversation preview."""
+        conv, msg = await self._get_owned_message(user_id, peer_id, chat_id, action="edit")
+
+        now = datetime.now(timezone.utc)
+        msg.body = body
+        msg.updated_at = now
+        if conv.last_message_id == msg.id:
+            conv.last_message_preview = _preview_text(msg.body, msg.media_url)
+            conv.updated_at = now
+
+        await self.session.commit()
+        await self.session.refresh(msg)
+        return self.to_message_domain(msg, receiver_id=peer_id)
+
+    async def delete_message(
+        self,
+        user_id: UUID,
+        peer_id: UUID,
+        chat_id: str,
+    ) -> tuple[UUID, UUID, UUID]:
+        """Soft-delete a message sent by `user_id` and sync conversation preview."""
+        conv, msg = await self._get_owned_message(user_id, peer_id, chat_id, action="delete")
 
         now = datetime.now(timezone.utc)
         was_unread = msg.read_at is None

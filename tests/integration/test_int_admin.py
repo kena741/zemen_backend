@@ -230,3 +230,228 @@ async def test_admin_list_bookings(admin_client, seed_booking):
     assert len(items) >= 1
     ids = [b["id"] for b in items]
     assert str(bk.id) in ids
+
+
+@pytest.mark.asyncio
+async def test_admin_provider_bookings_and_wallet_transactions_200(
+    admin_client,
+    seed_provider,
+    seed_customer,
+    seed_booking,
+    db_session: AsyncSession,
+):
+    from decimal import Decimal
+    from app.persistence.sqlalchemy.models.finance import WalletTransaction
+
+    client, _ = admin_client
+    prov, _, _, _ = await seed_provider()
+    cust, _, _, _ = await seed_customer()
+
+    # Two bookings for the same customer so repeatCustomers + stats are both exercised
+    await seed_booking(
+        provider_id=prov.id,
+        customer_id=cust.id,
+        status="completed",
+        payment_status="payment_completed",
+    )
+    await seed_booking(
+        provider_id=prov.id,
+        customer_id=cust.id,
+        status="pending",
+        payment_status="pending_payment",
+    )
+
+    bk_resp = await client.get(f"/api/v1/admin/providers/{prov.id}/bookings")
+    assert bk_resp.status_code == 200
+    bk_body = bk_resp.json()
+    assert len(bk_body["data"]) == 2
+    assert bk_body["stats"]["totalBookings"] == 2
+    assert bk_body["stats"]["completedBookings"] == 1
+    assert len(bk_body["repeatCustomers"]) == 1
+    assert bk_body["repeatCustomers"][0]["hireCount"] == 2
+
+    # Wallet transaction for the provider
+    db_session.add(
+        WalletTransaction(
+            id=uuid4(),
+            provider_id=prov.id,
+            amount=Decimal("100.00"),
+            is_credit=True,
+            note="Test credit",
+            created_date=datetime.now(timezone.utc),
+        )
+    )
+    await db_session.flush()
+
+    wallet_resp = await client.get(f"/api/v1/admin/providers/{prov.id}/wallet-transactions")
+    assert wallet_resp.status_code == 200
+    wallet_body = wallet_resp.json()
+    assert len(wallet_body["data"]) == 1
+    assert wallet_body["stats"]["count"] == 1
+    assert wallet_body["stats"]["ledgerNet"] == 100.0
+
+    cust_wallet_resp = await client.get(f"/api/v1/admin/customers/{cust.id}/wallet-transactions")
+    assert cust_wallet_resp.status_code == 200
+    assert cust_wallet_resp.json()["stats"]["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_admin_and_public_coupons_crud_lifecycle(admin_client):
+    client, _ = admin_client
+
+    payload = {
+        "title": "nmnm",
+        "code": "NMNNMMN",
+        "amount": 1,
+        "minAmount": 23,
+        "active": True,
+        "isPrivate": False,
+        "isFix": False,
+        "expiredAt": None,
+    }
+    create_resp = await client.post("/api/v1/admin/coupons", json=payload)
+    assert create_resp.status_code == 201, create_resp.text
+    created = create_resp.json()["data"]
+    coupon_id = created["id"]
+    assert created["title"] == "nmnm"
+    assert created["code"] == "NMNNMMN"
+    assert float(created["amount"]) == 1.0
+    assert float(created["minAmount"]) == 23.0
+    assert created["active"] is True
+    assert created["isPrivate"] is False
+    assert created["isFix"] is False
+    assert created["expiredAt"] is None
+    assert created["createdAt"] is not None
+    assert created["updatedAt"] is not None
+    initial_updated_at = created["updatedAt"]
+
+    # Duplicate code returns 409
+    dup_resp = await client.post("/api/v1/admin/coupons", json=payload)
+    assert dup_resp.status_code == 409
+
+    # Admin list
+    list_resp = await client.get("/api/v1/admin/coupons")
+    assert list_resp.status_code == 200
+    assert any(c["id"] == coupon_id and c["code"] == "NMNNMMN" for c in list_resp.json()["data"])
+
+    # Public catalog & config endpoints
+    cat_list = await client.get("/api/v1/catalog/coupons")
+    assert cat_list.status_code == 200
+    assert any(c["code"] == "NMNNMMN" for c in cat_list.json())
+
+    cat_by_code = await client.get("/api/v1/catalog/coupons/by-code/NMNNMMN")
+    assert cat_by_code.status_code == 200
+    assert cat_by_code.json()["code"] == "NMNNMMN"
+
+    cfg_list = await client.get("/api/v1/config/coupons")
+    assert cfg_list.status_code == 200
+    assert any(c["code"] == "NMNNMMN" for c in cfg_list.json())
+
+    # Admin patch (including empty body guard and actual update)
+    empty_patch = await client.patch(f"/api/v1/admin/coupons/{coupon_id}", json={})
+    assert empty_patch.status_code == 200
+
+    patch_resp = await client.patch(
+        f"/api/v1/admin/coupons/{coupon_id}",
+        json={"title": "Updated Coupon", "amount": 5, "active": False},
+    )
+    assert patch_resp.status_code == 200
+    patched = patch_resp.json()["data"]
+    assert patched["title"] == "Updated Coupon"
+    assert float(patched["amount"]) == 5.0
+    assert patched["active"] is False
+    assert patched["updatedAt"] >= initial_updated_at
+
+    # Admin delete
+    del_resp = await client.delete(f"/api/v1/admin/coupons/{coupon_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json() == {"ok": True}
+
+    after_del = await client.patch(f"/api/v1/admin/coupons/{coupon_id}", json={"active": True})
+    assert after_del.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_withdrawal_deducts_on_approval_and_refunds_on_reject(
+    client: AsyncClient,
+    admin_client,
+    seed_provider,
+    db_session: AsyncSession,
+):
+    from decimal import Decimal
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.identity import Provider
+
+    a_client, _ = admin_client
+    prov, _, _, p_token = await seed_provider()
+    p_headers = {"Authorization": f"Bearer {p_token}"}
+
+    prov_row = (
+        await db_session.execute(select(Provider).where(Provider.id == prov.id))
+    ).scalar_one()
+    prov_row.wallet_amount = Decimal("1000.00")
+    await db_session.flush()
+
+    # 1. Provider submits withdrawal #1 (300.00) -> pending, balance stays 1000.00
+    w1_resp = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 300.0, "note": "First payout"},
+        headers=p_headers,
+    )
+    assert w1_resp.status_code == 201, w1_resp.text
+    w1_id = w1_resp.json()["id"]
+
+    await db_session.refresh(prov_row)
+    assert Decimal(prov_row.wallet_amount) == Decimal("1000.00")
+
+    # 2. Admin approves withdrawal #1 -> balance deducted once to 700.00
+    app_resp = await a_client.post(
+        "/api/v1/admin/finance/payouts/review",
+        json={"withdrawalId": w1_id, "action": "approve", "adminNote": "Approved"},
+    )
+    assert app_resp.status_code == 200, app_resp.text
+    assert app_resp.json()["data"]["paymentStatus"] == "approved"
+
+    await db_session.refresh(prov_row)
+    assert Decimal(prov_row.wallet_amount) == Decimal("700.00")
+
+    # 3. Provider cannot cancel an already-approved withdrawal (409)
+    cancel_app = await client.post(
+        f"/api/v1/wallet/withdrawals/{w1_id}/cancel", headers=p_headers
+    )
+    assert cancel_app.status_code == 409
+
+    # 4. Admin rejects approved withdrawal #1 -> balance refunded back to 1000.00
+    rej_resp = await a_client.post(
+        "/api/v1/admin/finance/payouts/review",
+        json={"withdrawalId": w1_id, "action": "reject", "rejectionReason": "Bad bank info"},
+    )
+    assert rej_resp.status_code == 200, rej_resp.text
+    assert rej_resp.json()["data"]["paymentStatus"] == "rejected"
+
+    await db_session.refresh(prov_row)
+    assert Decimal(prov_row.wallet_amount) == Decimal("1000.00")
+
+    # 5. Provider submits withdrawal #2 (400.00), admin approves (600.00) then completes -> no double deduction
+    w2_resp = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 400.0, "note": "Second payout"},
+        headers=p_headers,
+    )
+    assert w2_resp.status_code == 201
+    w2_id = w2_resp.json()["id"]
+
+    app2 = await a_client.post(
+        "/api/v1/admin/finance/payouts/review",
+        json={"withdrawalId": w2_id, "action": "approve"},
+    )
+    assert app2.status_code == 200
+    comp2 = await a_client.post(
+        "/api/v1/admin/finance/payouts/complete",
+        json={"withdrawalId": w2_id, "adminNote": "Paid"},
+    )
+    assert comp2.status_code == 200
+    assert comp2.json()["data"]["paymentStatus"] == "completed"
+
+    await db_session.refresh(prov_row)
+    assert Decimal(prov_row.wallet_amount) == Decimal("600.00")

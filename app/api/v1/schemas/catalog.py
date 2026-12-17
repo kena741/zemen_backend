@@ -194,6 +194,7 @@ class CouponOut(MobileApiSchema):
     is_fix: bool | None = Field(default=True, serialization_alias="isFix")
     expired_at: datetime | None = Field(default=None, serialization_alias="expiredAt")
     created_at: datetime | None = Field(default=None, serialization_alias="createdAt")
+    updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
 
 
 from app.api.v1.schemas.customer.saved_services import (  # noqa: F401

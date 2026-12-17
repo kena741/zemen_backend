@@ -619,6 +619,10 @@
     "title": {
       "null": true,
       "udt": "text"
+    },
+    "updated_at": {
+      "null": false,
+      "udt": "timestamptz"
     }
   },
   "currencies": {
@@ -1370,7 +1374,7 @@
     },
     "walletAmount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     }
   },
   "provider_payment_methods": {
@@ -1752,7 +1756,7 @@
   "wallet_transaction": {
     "amount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     },
     "createdDate": {
       "null": true,
@@ -1806,7 +1810,7 @@
     },
     "amount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     },
     "bankName": {
       "null": true,

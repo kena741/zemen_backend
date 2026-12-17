@@ -136,6 +136,21 @@ async def test_coupon_repo_lifecycle():
     by_code = await repo.get_by_code("WELCOME2026")
     assert by_code is not None
 
+    created = await repo.create_coupon(
+        {
+            "title": "nmnm",
+            "code": "NMNNMMN",
+            "amount": Decimal("1"),
+            "min_amount": Decimal("23"),
+            "active": True,
+            "is_private": False,
+            "is_fix": False,
+            "expired_at": None,
+        }
+    )
+    assert created.code == "NMNNMMN"
+    assert isinstance(session.added_items[-1], Coupon)
+
     updated = await repo.update_coupon(1, {"active": False})
     assert updated is not None
 

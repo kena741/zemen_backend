@@ -87,6 +87,7 @@ class CouponResponseItem(BaseModel):
     is_fix: bool = Field(default=True, serialization_alias="isFix")
     expired_at: datetime | None = Field(default=None, serialization_alias="expiredAt")
     created_at: datetime = Field(serialization_alias="createdAt")
+    updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
 
 
 class CouponListResponse(BaseModel):

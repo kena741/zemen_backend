@@ -27,6 +27,7 @@ class CouponRepository(BaseRepository[Coupon, CouponDomain]):
             is_fix=entity.is_fix if entity.is_fix is not None else True,
             expired_at=entity.expired_at,
             created_at=entity.created_at,
+            updated_at=entity.updated_at,
         )
 
     async def list_coupons(self) -> list[CouponDomain]:
@@ -47,13 +48,14 @@ class CouponRepository(BaseRepository[Coupon, CouponDomain]):
         return self.to_domain(row) if row else None
 
     async def create_coupon(self, data: dict[str, Any]) -> CouponDomain:
-        if "created_at" not in data:
-            data["created_at"] = datetime.now(timezone.utc)
-        entity = await self.create(data)
-        return self.to_domain(entity)
+        entity = Coupon(**dict(data))
+        return await self.create(entity)
 
     async def update_coupon(self, coupon_id: int, updates: dict[str, Any]) -> CouponDomain | None:
         clean = {k: v for k, v in updates.items() if v is not None}
+        if not clean:
+            return await self.get_coupon_by_id(coupon_id)
+        clean["updated_at"] = datetime.now(timezone.utc)
         stmt = (
             update(self.model)
             .where(self.model.id == coupon_id)

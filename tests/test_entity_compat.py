@@ -37,6 +37,7 @@ ALEMBIC_VERIFIED_TABLES = {
     "chat_participants",
     "chat_messages",
     "notification",
+    "coupon",
 }
 
 ALEMBIC_LEGACY_UNMAPPED = {
@@ -187,6 +188,34 @@ async def test_normalized_tables_match_alembic_schema(test_engine):
     assert extras == [] and mismatches == [] and leftover == [], (
         f"Alembic schema drift: extras={extras}, mismatches={mismatches}, leftover={leftover}"
     )
+
+
+async def test_wallet_amounts_and_coupon_timestamps_in_alembic_schema(test_engine):
+    """Verify wallet amount columns are numeric and coupon has created_at/updated_at after migrations 0022/0023."""
+    async with test_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT table_name, column_name, data_type
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND (
+                        (table_name = 'provider' AND column_name = 'walletAmount')
+                        OR (table_name = 'wallet_transaction' AND column_name = 'amount')
+                        OR (table_name = 'withdrawal_history' AND column_name = 'amount')
+                        OR (table_name = 'coupon' AND column_name IN ('created_at', 'updated_at'))
+                      )
+                    """
+                )
+            )
+        ).fetchall()
+    found = {(t, c): dt for t, c, dt in rows}
+    assert found[("provider", "walletAmount")] == "numeric"
+    assert found[("wallet_transaction", "amount")] == "numeric"
+    assert found[("withdrawal_history", "amount")] == "numeric"
+    assert found[("coupon", "created_at")] == "timestamp with time zone"
+    assert found[("coupon", "updated_at")] == "timestamp with time zone"
 
 
 async def test_customer_foreign_keys_enforced_in_alembic_schema(test_engine):

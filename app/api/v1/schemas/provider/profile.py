@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -28,7 +29,7 @@ class ProviderOut(MobileApiSchema):
     currency: str | None = None
     slug: str | None = None
     active: bool
-    wallet_amount: str | None = None
+    wallet_amount: Decimal | None = None
     activation_paid: bool
     provider_type: str | None = None
     company_verification_status: str | None = None

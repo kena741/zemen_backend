@@ -12,6 +12,8 @@ from app.persistence.sqlalchemy.models import BookedService
 
 SERVICE_FEE_NOTE = "Service fee debited"
 WALLET_TOPUP_NOTE = "Wallet top-up"
+WITHDRAWAL_DEBIT_NOTE = "Provider withdrawal approved"
+WITHDRAWAL_REFUND_NOTE = "Provider withdrawal reversed"
 
 REFUNDABLE_BOOKING_STATUSES = frozenset(
     {"pending", "accepted", "rejected", "declined", "cancelled"}

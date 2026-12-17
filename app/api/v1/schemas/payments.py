@@ -53,7 +53,7 @@ class PaymentWriteResult(MobileApiSchema):
     purpose: str | None = None
     tx_ref: str | None = Field(default=None, serialization_alias="txRef")
     booking_id: str | None = Field(default=None, serialization_alias="bookingId")
-    amount: str | None = None
+    amount: Decimal | None = None
     created: bool | None = None
     status: str | None = None
     id: str | None = None

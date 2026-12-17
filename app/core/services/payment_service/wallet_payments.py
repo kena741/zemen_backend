@@ -120,10 +120,12 @@ class WalletPaymentService:
         provider = await self.provider_repo.get_by_id_for_update(ctx.provider_id)
         if provider is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
-        if amount > ledger.parse_money(provider.wallet_amount):
+        held = await self.withdrawal_repo.sum_held_for_provider(ctx.provider_id)
+        available = ledger.parse_money(provider.wallet_amount) - held
+        if amount > available:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Amount exceeds wallet balance",
+                detail="Amount exceeds available wallet balance",
             )
 
         method = None

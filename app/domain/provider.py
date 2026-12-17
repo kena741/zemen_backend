@@ -27,7 +27,7 @@ class ProviderDomain:
     location: dict[str, Any] | None = None
     slug: str | None = None
     user_type: str | None = None
-    wallet_amount: str | None = "0"
+    wallet_amount: Decimal | str | float | None = Decimal("0.00")
     active: bool = True
     fcm_token: str | None = None
     social_links: dict[str, Any] | list[Any] = field(default_factory=dict)

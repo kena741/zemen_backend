@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -83,12 +84,13 @@ async def test_get_balance(wallet_service, mock_customer_repo, mock_provider_rep
 
 @pytest.mark.asyncio
 async def test_request_withdrawal_success(
-    wallet_service, mock_provider_repo, mock_withdrawal_repo, mock_wallet_tx_repo
+    wallet_service, mock_provider_repo, mock_withdrawal_repo
 ):
     prov_id = uuid4()
-    mock_provider_repo.get_by_id.return_value = ProviderDomain(
-        id=prov_id, user_id=uuid4(), wallet_amount="2000.00"
+    mock_provider_repo.get_by_id_for_update.return_value = ProviderDomain(
+        id=prov_id, user_id=uuid4(), wallet_amount=Decimal("2000.00")
     )
+    mock_withdrawal_repo.sum_held_for_provider.return_value = Decimal("0.00")
     mock_withdrawal_repo.create_withdrawal.return_value = WithdrawalDomain(
         id=uuid4(),
         provider_id=prov_id,
@@ -100,23 +102,23 @@ async def test_request_withdrawal_success(
         provider_id=prov_id, amount=500.0, note="Monthly payout"
     )
     assert withdrawal.amount == 500.0
-    mock_provider_repo.update_provider.assert_awaited_once_with(
-        provider_id=prov_id, values={"wallet_amount": "1500.0"}
-    )
+    assert withdrawal.payment_status == "pending"
+    mock_provider_repo.update_provider.assert_not_awaited()
     mock_withdrawal_repo.create_withdrawal.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_request_withdrawal_insufficient_balance(
-    wallet_service, mock_provider_repo
+    wallet_service, mock_provider_repo, mock_withdrawal_repo
 ):
     prov_id = uuid4()
-    mock_provider_repo.get_by_id.return_value = ProviderDomain(
-        id=prov_id, user_id=uuid4(), wallet_amount="100.00"
+    mock_provider_repo.get_by_id_for_update.return_value = ProviderDomain(
+        id=prov_id, user_id=uuid4(), wallet_amount=Decimal("600.00")
     )
+    mock_withdrawal_repo.sum_held_for_provider.return_value = Decimal("400.00")
 
     with pytest.raises(ValidationError, match="Insufficient wallet balance"):
-        await wallet_service.request_withdrawal(provider_id=prov_id, amount=500.0)
+        await wallet_service.request_withdrawal(provider_id=prov_id, amount=300.0)
 
 
 @pytest.mark.asyncio

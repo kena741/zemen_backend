@@ -201,6 +201,7 @@ def test_wallet_payment_service_request_and_cancel_withdrawal():
         )
     )
     w_repo = MagicMock()
+    w_repo.sum_held_for_provider = AsyncMock(return_value=Decimal("0.00"))
     w_repo.create_withdrawal = AsyncMock(return_value=SimpleNamespace(id=w_id, payment_status="pending"))
     w_repo.get_owned_entity = AsyncMock(return_value=SimpleNamespace(id=w_id, payment_status="pending"))
     w_repo.mark_cancelled = AsyncMock(return_value=SimpleNamespace(id=w_id, payment_status="cancelled"))

@@ -118,7 +118,7 @@ class BookingAdminService:
                 id=uuid4(),
                 user_id=customer.user_id,
                 customer_id=customer_id,
-                amount=str(total_amt),
+                amount=Decimal(str(total_amt)).quantize(Decimal("0.01")),
                 is_credit=False,
                 payment_type="wallet",
                 type="booking_payment",
@@ -241,13 +241,13 @@ class BookingAdminService:
                 except (ValueError, TypeError):
                     cur_amt = 0.0
                 new_prov_bal = round(cur_amt + payout, 2)
-                await self.provider_repo.update(booking.provider_id, {"wallet_amount": str(new_prov_bal)})
+                await self.provider_repo.update(booking.provider_id, {"wallet_amount": Decimal(str(new_prov_bal))})
 
                 tx = WalletTransaction(
                     id=uuid4(),
                     user_id=prov.user_id,
                     provider_id=booking.provider_id,
-                    amount=str(payout),
+                    amount=Decimal(str(payout)).quantize(Decimal("0.01")),
                     is_credit=True,
                     payment_type="payout",
                     type="booking_payout",
@@ -274,7 +274,7 @@ class BookingAdminService:
                         id=uuid4(),
                         user_id=customer.user_id,
                         customer_id=booking.customer_id,
-                        amount=str(booking.total_amount),
+                        amount=Decimal(str(booking.total_amount)).quantize(Decimal("0.01")),
                         is_credit=True,
                         payment_type="refund",
                         type="booking_refund",
@@ -644,14 +644,14 @@ class BookingAdminService:
                             cur = 0.0
                         await self.provider_repo.update(
                             booking.provider_id,
-                            {"wallet_amount": str(round(cur - amount, 2))},
+                            {"wallet_amount": Decimal(str(round(cur - amount, 2)))},
                         )
                         self.booking_repo.session.add(
                             WalletTransaction(
                                 id=uuid4(),
                                 user_id=prov.user_id,
                                 provider_id=booking.provider_id,
-                                amount=str(amount),
+                                amount=Decimal(str(amount)).quantize(Decimal("0.01")),
                                 is_credit=False,
                                 payment_type="clawback",
                                 type="booking_payout_clawback",
@@ -671,14 +671,14 @@ class BookingAdminService:
                     cur_amt = 0.0
                 new_bal = round(cur_amt + credit, 2)
                 await self.provider_repo.update(
-                    booking.provider_id, {"wallet_amount": str(new_bal)}
+                    booking.provider_id, {"wallet_amount": Decimal(str(new_bal))}
                 )
                 self.booking_repo.session.add(
                     WalletTransaction(
                         id=uuid4(),
                         user_id=prov.user_id,
                         provider_id=booking.provider_id,
-                        amount=str(credit),
+                        amount=Decimal(str(credit)).quantize(Decimal("0.01")),
                         is_credit=True,
                         payment_type="payout",
                         type="booking_payout",

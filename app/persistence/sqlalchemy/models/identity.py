@@ -64,7 +64,9 @@ class Provider(Base):
     location: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     slug: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_type: Mapped[str | None] = mapped_column("userType", Text, nullable=True)
-    wallet_amount: Mapped[str | None] = mapped_column("walletAmount", Text, nullable=True)
+    wallet_amount: Mapped[Decimal | None] = mapped_column(
+        "walletAmount", Numeric(12, 2), nullable=True, default=Decimal("0.00")
+    )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     fcm_token: Mapped[str | None] = mapped_column("fcmToken", Text, nullable=True)
     social_links: Mapped[dict] = mapped_column("socialLinks", JSONB, nullable=False, default=dict)

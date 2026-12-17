@@ -439,7 +439,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             id=uuid4(),
             customer_id=customer_id,
             user_id=customer_user_id or (customer.user_id if customer else None),
-            amount=str(amount),
+            amount=amount.quantize(Decimal("0.01")),
             is_credit=True,
             type="customer",
             payment_type="wallet",

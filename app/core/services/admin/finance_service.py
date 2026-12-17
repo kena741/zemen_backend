@@ -17,8 +17,12 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.core.notifications.fcm import FCMService, get_fcm_service
 from app.core.security.admin_deps import AdminContext
-from app.core.services import chapa_client
+from app.core.services import chapa_client, ledger
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.services.payment_service.pricing import (
+    WITHDRAWAL_DEBIT_NOTE,
+    WITHDRAWAL_REFUND_NOTE,
+)
 from app.domain.finance import (
     ChapaBalanceDomain,
     CountryTaxDomain,
@@ -75,6 +79,71 @@ class FinanceAdminService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Withdrawal request not found")
         return w
 
+    async def _deduct_withdrawal(self, w: WithdrawalDomain) -> None:
+        """Idempotently deduct provider wallet balance for an approved/completed withdrawal."""
+        if not w.provider_id or w.amount <= 0:
+            return
+        session = self.withdrawal_repo.session
+        tx_id = str(w.id)
+        existing = await ledger.find_existing(
+            session,
+            transaction_id=tx_id,
+            kind="provider",
+            note=WITHDRAWAL_DEBIT_NOTE,
+            is_credit=False,
+        )
+        if existing is not None:
+            return
+
+        prov = await self.provider_repo.get_by_id_for_update(w.provider_id)
+        if prov is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+        req_amt = Decimal(str(w.amount)).quantize(Decimal("0.01"))
+        if ledger.parse_money(prov.wallet_amount) < req_amt:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Insufficient provider wallet balance for withdrawal approval",
+            )
+        await ledger.apply_ledger(
+            session,
+            kind="provider",
+            owner_id=w.provider_id,
+            user_id=prov.user_id,
+            amount=req_amt,
+            is_credit=False,
+            note=WITHDRAWAL_DEBIT_NOTE,
+            transaction_id=tx_id,
+            payment_type="payout",
+        )
+
+    async def _refund_withdrawal(self, w: WithdrawalDomain) -> None:
+        """Idempotently credit back provider wallet if an already-deducted withdrawal is rejected."""
+        if not w.provider_id or w.amount <= 0:
+            return
+        session = self.withdrawal_repo.session
+        tx_id = str(w.id)
+        existing_debit = await ledger.find_existing(
+            session,
+            transaction_id=tx_id,
+            kind="provider",
+            note=WITHDRAWAL_DEBIT_NOTE,
+            is_credit=False,
+        )
+        if existing_debit is None:
+            return
+        prov = await self.provider_repo.get_by_id(w.provider_id)
+        await ledger.apply_ledger(
+            session,
+            kind="provider",
+            owner_id=w.provider_id,
+            user_id=prov.user_id if prov else None,
+            amount=Decimal(str(w.amount)).quantize(Decimal("0.01")),
+            is_credit=True,
+            note=WITHDRAWAL_REFUND_NOTE,
+            transaction_id=tx_id,
+            payment_type="payout_refund",
+        )
+
     async def review_withdrawal(
         self,
         withdrawal_id: UUID,
@@ -84,11 +153,22 @@ class FinanceAdminService:
         ctx: AdminContext | None = None,
     ) -> WithdrawalDomain:
         w = await self.get_withdrawal(withdrawal_id)
-        if w.payment_status.lower() != "pending":
+        prev_status = w.payment_status.lower()
+        if action == "approve" and prev_status != "pending":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Withdrawal request cannot be reviewed because it is already {w.payment_status}",
             )
+        if action == "reject" and prev_status not in ("pending", "approved"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Withdrawal request cannot be rejected because it is already {w.payment_status}",
+            )
+
+        if action == "approve":
+            await self._deduct_withdrawal(w)
+        elif action == "reject" and prev_status == "approved":
+            await self._refund_withdrawal(w)
 
         new_status = "approved" if action == "approve" else "rejected"
         updated = await self.withdrawal_repo.update_status(
@@ -135,43 +215,31 @@ class FinanceAdminService:
         ctx: AdminContext | None = None,
     ) -> WithdrawalDomain:
         w = await self.get_withdrawal(withdrawal_id)
-        if w.payment_status.lower() == "completed":
+        prev_status = w.payment_status.lower()
+        if prev_status == "completed":
             return w
+        if prev_status in ("rejected", "cancelled"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot complete withdrawal with status '{w.payment_status}'",
+            )
+
+        # Deduct idempotently if not already deducted at approval time
+        await self._deduct_withdrawal(w)
 
         updated = await self.withdrawal_repo.mark_completed(withdrawal_id, admin_note=admin_note)
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Withdrawal not found")
 
-        # Deduct provider wallet balance
         if w.provider_id:
             prov = await self.provider_repo.get_by_id(w.provider_id)
-            if prov:
-                cur_bal = float(prov.wallet_amount or 0.0)
-                new_bal = max(0.0, round(cur_bal - w.amount, 2))
-                await self.provider_repo.update(w.provider_id, {"wallet_amount": Decimal(str(new_bal))})
-
-                # Record wallet transaction
-                tx = WalletTransaction(
-                    id=uuid4(),
-                    provider_id=w.provider_id,
-                    user_id=prov.user_id,
-                    amount=str(w.amount),
-                    is_credit=False,
-                    payment_type="payout",
-                    type="withdrawal",
-                    transaction_id=str(withdrawal_id),
-                    note=f"Withdrawal payout of {w.amount} ETB completed to {w.bank_name} ({w.account_number})",
-                    created_date=datetime.now(timezone.utc),
+            if prov and prov.fcm_token:
+                await self.fcm_service.send_to_token(
+                    token=prov.fcm_token,
+                    title="Payout Transferred",
+                    body=f"Your payout of {w.amount} ETB has been transferred to your bank account.",
+                    data={"route": "/wallet", "withdrawal_id": str(withdrawal_id)},
                 )
-                self.withdrawal_repo.session.add(tx)
-
-                if prov.fcm_token:
-                    await self.fcm_service.send_to_token(
-                        token=prov.fcm_token,
-                        title="Payout Transferred",
-                        body=f"Your payout of {w.amount} ETB has been transferred to your bank account.",
-                        data={"route": "/wallet", "withdrawal_id": str(withdrawal_id)},
-                    )
 
         await self.audit_service.log_action(
             action="payout.complete",
@@ -235,6 +303,7 @@ class FinanceAdminService:
                     detail=f"Chapa Transfer failed: {exc}",
                 )
 
+        await self._deduct_withdrawal(w)
         transfer_note = f"Chapa Transfer: tx_ref={tx_ref}, fee={chapa_fee} ETB, net={net_amount} ETB"
         await self.withdrawal_repo.update_status(withdrawal_id, status="approved", admin_note=transfer_note)
 
@@ -302,9 +371,12 @@ class FinanceAdminService:
             await self.complete_withdrawal(w.id, admin_note=f"Completed via Chapa Webhook ({tx_ref})")
             return {"status": "success", "withdrawal_id": str(w.id)}
         elif status_val == "failed":
-            await self.withdrawal_repo.update_status(
-                w.id, status="rejected", rejection_reason="Chapa Transfer Failed"
-            )
+            if (w.payment_status or "").lower() in ("pending", "approved"):
+                await self.review_withdrawal(
+                    w.id,
+                    action="reject",
+                    rejection_reason="Chapa Transfer Failed",
+                )
             return {"status": "rejected", "withdrawal_id": str(w.id)}
 
         return {"status": "acknowledged"}
@@ -319,7 +391,7 @@ class FinanceAdminService:
         # Withdrawals stats
         stmt_w = select(
             WithdrawalHistory.payment_status,
-            func.sum(func.cast(WithdrawalHistory.amount, func.numeric())),
+            func.sum(WithdrawalHistory.amount),
         ).where(WithdrawalHistory.provider_id == provider_id).group_by(WithdrawalHistory.payment_status)
         res_w = await self.withdrawal_repo.session.execute(stmt_w)
 

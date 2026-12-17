@@ -42,7 +42,7 @@ class WalletTransaction(Base):
     __tablename__ = "wallet_transaction"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    amount: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_date: Mapped[datetime | None] = mapped_column("createdDate", DateTime(timezone=True), nullable=True)
     is_credit: Mapped[bool | None] = mapped_column("isCredit", Boolean, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -63,7 +63,7 @@ class WithdrawalHistory(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     admin_note: Mapped[str | None] = mapped_column("adminNote", Text, nullable=True)
-    amount: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_date: Mapped[datetime | None] = mapped_column("createdDate", DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     payment_date: Mapped[str | None] = mapped_column("paymentDate", Text, nullable=True)

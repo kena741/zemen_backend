@@ -117,6 +117,130 @@ async def test_provider_payment_methods_lifecycle(provider_client):
     assert resp.status_code == 204
 
 
+@pytest.mark.asyncio
+async def test_wallet_all_endpoints_lifecycle(provider_client, db_session):
+    """Exercise all 8 Wallet endpoints: balance, transactions, payment-methods CRUD, withdrawals & cancel."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.finance import WalletTransaction
+    from app.persistence.sqlalchemy.models.identity import Provider
+
+    client, prov = provider_client
+
+    # Seed provider wallet balance & a ledger transaction
+    prov_row = (
+        await db_session.execute(select(Provider).where(Provider.id == prov.id))
+    ).scalar_one()
+    prov_row.wallet_amount = Decimal("1000.00")
+    seeded_tx_id = str(uuid.uuid4())
+    db_session.add(
+        WalletTransaction(
+            id=uuid.uuid4(),
+            provider_id=prov.id,
+            user_id=prov.user_id,
+            amount=Decimal("1000.00"),
+            is_credit=True,
+            type="provider",
+            payment_type="payout",
+            transaction_id=seeded_tx_id,
+            note="Initial wallet credit",
+            created_date=datetime.now(timezone.utc),
+        )
+    )
+    await db_session.flush()
+
+    # 1. GET /api/v1/wallet/balance
+    bal_resp = await client.get("/api/v1/wallet/balance")
+    assert bal_resp.status_code == 200
+    assert bal_resp.json()["balance"] == 1000.0
+    assert bal_resp.json()["currency"] == "ETB"
+
+    # 2. GET /api/v1/wallet/transactions
+    tx_resp = await client.get("/api/v1/wallet/transactions")
+    assert tx_resp.status_code == 200
+    tx_items = tx_resp.json()["items"]
+    assert any(
+        t["transactionId"] == seeded_tx_id and t["isCredit"] is True and float(t["amount"]) == 1000.0
+        for t in tx_items
+    )
+
+    # 3. POST /api/v1/wallet/payment-methods
+    pm_resp = await client.post(
+        "/api/v1/wallet/payment-methods",
+        json={
+            "bankName": "Awash Bank",
+            "accountNumber": "0132001234567",
+            "holderName": "Wallet Lifecycle Provider",
+        },
+    )
+    assert pm_resp.status_code == 201
+    method_id = pm_resp.json()["id"]
+
+    # 4. GET /api/v1/wallet/payment-methods
+    pm_list = await client.get("/api/v1/wallet/payment-methods")
+    assert pm_list.status_code == 200
+    assert any(m["id"] == method_id for m in pm_list.json())
+
+    # 5. POST /api/v1/wallet/withdrawals (over balance -> 422)
+    over_resp = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 5000.0, "paymentMethodId": method_id, "note": "Too high"},
+    )
+    assert over_resp.status_code == 422
+
+    # 5b. POST /api/v1/wallet/withdrawals (valid -> 201, stays pending without deducting until approval)
+    wd_resp = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 250.0, "paymentMethodId": method_id, "note": "Weekly payout"},
+    )
+    assert wd_resp.status_code == 201, wd_resp.text
+    wd_data = wd_resp.json()
+    wd_id = wd_data["id"]
+    assert float(wd_data["amount"]) == 250.0
+    assert wd_data["paymentStatus"] == "pending"
+    assert wd_data["bankName"] == "Awash Bank"
+
+    # Balance stays 1000.0 while pending, but overlapping request exceeding 1000 - 250 = 750 is blocked
+    bal_while_pending = await client.get("/api/v1/wallet/balance")
+    assert bal_while_pending.status_code == 200
+    assert bal_while_pending.json()["balance"] == 1000.0
+
+    held_resp = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 800.0, "paymentMethodId": method_id, "note": "Exceeds available"},
+    )
+    assert held_resp.status_code == 422
+
+    # 6. GET /api/v1/wallet/withdrawals
+    wd_list = await client.get("/api/v1/wallet/withdrawals")
+    assert wd_list.status_code == 200
+    assert any(w["id"] == wd_id for w in wd_list.json()["items"])
+
+    # 7. POST /api/v1/wallet/withdrawals/{withdrawal_id}/cancel
+    cancel_resp = await client.post(f"/api/v1/wallet/withdrawals/{wd_id}/cancel")
+    assert cancel_resp.status_code == 200, cancel_resp.text
+    assert cancel_resp.json()["paymentStatus"] == "cancelled"
+
+    # Cancelling again (no longer pending) returns 409
+    cancel_again = await client.post(f"/api/v1/wallet/withdrawals/{wd_id}/cancel")
+    assert cancel_again.status_code == 409
+
+    # Held amount released after cancel -> 800.0 request now succeeds
+    after_cancel_wd = await client.post(
+        "/api/v1/wallet/withdrawals",
+        json={"amount": 800.0, "paymentMethodId": method_id, "note": "After cancel"},
+    )
+    assert after_cancel_wd.status_code == 201
+
+    # 8. DELETE /api/v1/wallet/payment-methods/{method_id}
+    del_pm = await client.delete(f"/api/v1/wallet/payment-methods/{method_id}")
+    assert del_pm.status_code == 204
+    pm_list_after = await client.get("/api/v1/wallet/payment-methods")
+    assert pm_list_after.status_code == 200
+    assert not any(m["id"] == method_id for m in pm_list_after.json())
+
+
 # ===========================================================================
 # Payments Endpoints
 # ===========================================================================

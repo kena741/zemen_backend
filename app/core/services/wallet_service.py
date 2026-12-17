@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.services import ledger
 from app.domain.exceptions import EntityNotFoundError, ValidationError
 from app.domain.finance import (
     EnrichedWalletTransactionDomain,
@@ -96,18 +97,18 @@ class WalletService:
         if amount <= 0:
             raise ValidationError("Withdrawal amount must be greater than 0.")
 
-        prov = await self.provider_repo.get_by_id(provider_id)
+        prov = await self.provider_repo.get_by_id_for_update(provider_id)
         if not prov:
             raise EntityNotFoundError("Provider", provider_id)
 
-        try:
-            curr_bal = float(prov.wallet_amount or 0.0)
-        except (ValueError, TypeError):
-            curr_bal = 0.0
+        curr_bal = ledger.parse_money(prov.wallet_amount)
+        held = await self.withdrawal_repo.sum_held_for_provider(provider_id)
+        available = curr_bal - held
+        req_amt = Decimal(str(amount)).quantize(Decimal("0.01"))
 
-        if curr_bal < amount:
+        if available < req_amt:
             raise ValidationError(
-                f"Insufficient wallet balance. Available: {curr_bal:.2f} ETB, requested: {amount:.2f} ETB."
+                f"Insufficient wallet balance. Available: {available:.2f} ETB, requested: {req_amt:.2f} ETB."
             )
 
         # Retrieve payment method details if specified
@@ -122,42 +123,16 @@ class WalletService:
             except Exception:
                 pass
 
-        # Deduct from provider balance
-        new_bal = curr_bal - amount
-        await self.provider_repo.update_provider(
+        # Create pending withdrawal request; wallet balance is deducted upon admin approval.
+        return await self.withdrawal_repo.create_withdrawal(
             provider_id=provider_id,
-            values={"wallet_amount": str(new_bal)},
-        )
-
-        # Create withdrawal record
-        withdrawal = await self.withdrawal_repo.create_withdrawal(
-            provider_id=provider_id,
-            amount=amount,
+            amount=float(req_amt),
             payment_method_id=str(payment_method_id) if payment_method_id else None,
             note=note,
             bank_name=bank_name,
             account_number=account_number,
             holder_name=holder_name,
         )
-
-        # Log debit transaction in wallet ledger
-        now = datetime.now(timezone.utc)
-        debit_tx = WalletTransaction(
-            id=uuid4(),
-            provider_id=provider_id,
-            user_id=prov.user_id,
-            amount=str(amount),
-            is_credit=False,
-            type="provider",
-            payment_type="payout",
-            transaction_id=str(withdrawal.id),
-            note=note or f"Withdrawal request of {amount:.2f} ETB",
-            created_date=now,
-        )
-        self.wallet_tx_repo.session.add(debit_tx)
-        await self.wallet_tx_repo.session.commit()
-
-        return withdrawal
 
     async def list_payment_methods(self, provider_id: UUID) -> list[ProviderPaymentMethodDomain]:
         return await self.payment_method_repo.list_for_providers([provider_id])

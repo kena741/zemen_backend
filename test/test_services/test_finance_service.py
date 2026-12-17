@@ -2,7 +2,8 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -10,7 +11,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.core.security.admin_deps import AdminContext
-from app.core.services import chapa_client
+from app.core.services import chapa_client, ledger
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.finance_service import FinanceAdminService
 from app.core.services.chapa_client import ChapaTransferResult
@@ -93,26 +94,81 @@ async def test_review_withdrawal_approve(finance_service, mock_context):
     w_repo.get_by_id_enriched = AsyncMock(side_effect=[w_pending, w_approved])
     w_repo.update_status = AsyncMock(return_value=True)
 
-    p_repo.get_by_id = AsyncMock(
-        return_value=ProviderDomain(
-            id=prov_id,
-            user_id=uuid4(),
-            first_name="Sara",
-            last_name="Mohammed",
-            fcm_token="prov_fcm_token_789",
-        )
+    prov_obj = ProviderDomain(
+        id=prov_id,
+        user_id=uuid4(),
+        first_name="Sara",
+        last_name="Mohammed",
+        wallet_amount=Decimal("3000.00"),
+        fcm_token="prov_fcm_token_789",
     )
+    p_repo.get_by_id_for_update = AsyncMock(return_value=prov_obj)
+    p_repo.get_by_id = AsyncMock(return_value=prov_obj)
 
-    res = await service.review_withdrawal(
-        withdrawal_id=w_id,
-        action="approve",
-        admin_note="Approved by finance manager",
-        ctx=mock_context,
-    )
+    with patch.object(ledger, "find_existing", AsyncMock(return_value=None)), patch.object(
+        ledger,
+        "apply_ledger",
+        AsyncMock(return_value=(SimpleNamespace(id=uuid4(), amount=Decimal("1500.00")), True)),
+    ) as mock_apply:
+        res = await service.review_withdrawal(
+            withdrawal_id=w_id,
+            action="approve",
+            admin_note="Approved by finance manager",
+            ctx=mock_context,
+        )
 
     assert res.id == w_id
     assert res.payment_status == "approved"
+    mock_apply.assert_awaited_once()
+    assert mock_apply.await_args.kwargs["is_credit"] is False
+    assert mock_apply.await_args.kwargs["amount"] == Decimal("1500.00")
     fcm_mock.send_to_token.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_review_withdrawal_reject_approved_refunds_provider(finance_service, mock_context):
+    service, w_repo, p_repo, _, _, fcm_mock, _ = finance_service
+    w_id = uuid4()
+    prov_id = uuid4()
+
+    w_approved = WithdrawalDomain(
+        id=w_id,
+        provider_id=prov_id,
+        amount=1500.0,
+        payment_status="approved",
+    )
+    w_rejected = WithdrawalDomain(
+        id=w_id,
+        provider_id=prov_id,
+        amount=1500.0,
+        payment_status="rejected",
+    )
+    w_repo.get_by_id_enriched = AsyncMock(side_effect=[w_approved, w_rejected])
+    w_repo.update_status = AsyncMock(return_value=True)
+    p_repo.get_by_id = AsyncMock(
+        return_value=ProviderDomain(id=prov_id, user_id=uuid4(), fcm_token="prov_tok")
+    )
+
+    with patch.object(
+        ledger,
+        "find_existing",
+        AsyncMock(return_value=SimpleNamespace(id=uuid4(), amount=Decimal("1500.00"))),
+    ), patch.object(
+        ledger,
+        "apply_ledger",
+        AsyncMock(return_value=(SimpleNamespace(id=uuid4(), amount=Decimal("1500.00")), True)),
+    ) as mock_apply:
+        res = await service.review_withdrawal(
+            withdrawal_id=w_id,
+            action="reject",
+            rejection_reason="Bank details invalid",
+            ctx=mock_context,
+        )
+
+    assert res.payment_status == "rejected"
+    mock_apply.assert_awaited_once()
+    assert mock_apply.await_args.kwargs["is_credit"] is True
+    assert mock_apply.await_args.kwargs["amount"] == Decimal("1500.00")
 
 
 @pytest.mark.asyncio
@@ -165,27 +221,32 @@ async def test_complete_withdrawal_deducts_provider_wallet(finance_service, mock
     w_repo.get_by_id_enriched = AsyncMock(side_effect=[w_approved, w_completed])
     w_repo.mark_completed = AsyncMock(return_value=True)
 
-    p_repo.get_by_id = AsyncMock(
-        return_value=ProviderDomain(
-            id=prov_id,
-            user_id=uuid4(),
-            first_name="Tadesse",
-            last_name="Girma",
-            wallet_amount=Decimal("3500.00"),
-            fcm_token="tadesse_token",
-        )
+    prov_obj = ProviderDomain(
+        id=prov_id,
+        user_id=uuid4(),
+        first_name="Tadesse",
+        last_name="Girma",
+        wallet_amount=Decimal("3500.00"),
+        fcm_token="tadesse_token",
     )
-    p_repo.update = AsyncMock(return_value=True)
+    p_repo.get_by_id_for_update = AsyncMock(return_value=prov_obj)
+    p_repo.get_by_id = AsyncMock(return_value=prov_obj)
 
-    res = await service.complete_withdrawal(
-        withdrawal_id=w_id,
-        admin_note="Transferred via online banking",
-        ctx=mock_context,
-    )
+    with patch.object(ledger, "find_existing", AsyncMock(return_value=None)), patch.object(
+        ledger,
+        "apply_ledger",
+        AsyncMock(return_value=(SimpleNamespace(id=uuid4(), amount=Decimal("2000.00")), True)),
+    ) as mock_apply:
+        res = await service.complete_withdrawal(
+            withdrawal_id=w_id,
+            admin_note="Transferred via online banking",
+            ctx=mock_context,
+        )
 
     assert res.payment_status == "completed"
-    p_repo.update.assert_called_once_with(prov_id, {"wallet_amount": Decimal("1500.0")})
-    assert len(session.added) >= 1  # WalletTransaction created
+    mock_apply.assert_awaited_once()
+    assert mock_apply.await_args.kwargs["is_credit"] is False
+    assert mock_apply.await_args.kwargs["amount"] == Decimal("2000.00")
     fcm_mock.send_to_token.assert_called_once()
 
 
@@ -227,7 +288,12 @@ async def test_chapa_transfer_success(finance_service, mock_context, monkeypatch
     )
     monkeypatch.setattr(chapa_client, "initiate_transfer", mock_transfer)
 
-    res = await service.chapa_transfer(withdrawal_id=w_id, ctx=mock_context)
+    with patch.object(
+        ledger,
+        "find_existing",
+        AsyncMock(return_value=SimpleNamespace(id=uuid4(), amount=Decimal("1000.00"))),
+    ):
+        res = await service.chapa_transfer(withdrawal_id=w_id, ctx=mock_context)
     assert res["amount"] == 1000.0
     assert res["chapa_fee"] == 10.0
     assert res["net_transfer_amount"] == 990.0

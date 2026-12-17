@@ -185,7 +185,7 @@ class WithdrawalRepository(BaseRepository[WithdrawalHistory, WithdrawalDomain]):
         entity = WithdrawalHistory(
             id=uuid4(),
             provider_id=provider_id,
-            amount=str(amount),
+            amount=Decimal(str(amount)).quantize(Decimal("0.01")),
             payment_status="pending",
             note=note,
             payment_method_id=payment_method_id,
@@ -202,6 +202,16 @@ class WithdrawalRepository(BaseRepository[WithdrawalHistory, WithdrawalDomain]):
             await self.session.flush()
         await self.session.refresh(entity)
         return self.to_domain(entity)
+
+    async def sum_held_for_provider(self, provider_id: UUID) -> Decimal:
+        """Sum pending/approved withdrawal amounts reserved against a provider's balance."""
+        stmt = select(func.coalesce(func.sum(self.model.amount), 0)).where(
+            self.model.provider_id == provider_id,
+            func.lower(self.model.payment_status).in_(["pending", "approved"]),
+        )
+        res = await self.session.execute(stmt)
+        raw = res.scalar_one_or_none() or 0
+        return Decimal(str(raw)).quantize(Decimal("0.01"))
 
     async def get_owned_entity(
         self, withdrawal_id: UUID, *, provider_id: UUID

@@ -66,7 +66,7 @@ class ProviderPayoutAnalysisDomain:
 @dataclass
 class EnrichedWalletTransactionDomain:
     id: UUID
-    amount: str | None = None
+    amount: Decimal | str | float | None = None
     is_credit: bool | None = None
     note: str | None = None
     payment_type: str | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -86,7 +87,7 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             location=domain.location,
             slug=domain.slug,
             user_type=domain.user_type or "provider",
-            wallet_amount=str(domain.wallet_amount or "0"),
+            wallet_amount=Decimal(str(domain.wallet_amount if domain.wallet_amount is not None else "0")),
             active=domain.active,
             fcm_token=domain.fcm_token,
             social_links=domain.social_links if isinstance(domain.social_links, dict) else {},
@@ -158,6 +159,8 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
 
     async def update_provider(self, provider_id: UUID, values: dict[str, Any]) -> ProviderDomain | None:
         clean = {k: v for k, v in values.items() if hasattr(self.model, k) and v is not None}
+        if "wallet_amount" in clean:
+            clean["wallet_amount"] = Decimal(str(clean["wallet_amount"]))
         if "phone_number" in clean:
             clean["phone_number"] = normalize_ethiopian_phone(clean["phone_number"])
         clean["updated_at"] = datetime.now(timezone.utc)

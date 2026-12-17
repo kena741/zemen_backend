@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import bindparam, delete, func, select, text, update
 
 from app.domain.booking import BookingDetailDomain, BookingWalletLedgerItemDomain
 from app.persistence.repositories.base import BaseRepository
@@ -21,6 +21,26 @@ from app.persistence.sqlalchemy.models.social import Notification
 class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain]):
     model = BookedService
 
+    async def _load_hire_fields(self, ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+        """Read hire fields with raw SQL so list/detail work before migration 0017."""
+        if not ids:
+            return {}
+        stmt = text(
+            "select id, hire_stage, testing_started_at, testing_ends_at, "
+            "hire_cancelled_from, needs_discussion from booked_service "
+            "where id in :ids"
+        ).bindparams(bindparam("ids", expanding=True))
+        try:
+            async with self.session.begin_nested():
+                res = await self.session.execute(stmt, {"ids": ids})
+                return {row["id"]: dict(row) for row in res.mappings().all()}
+        except Exception as exc:
+            orig = getattr(exc, "orig", exc)
+            sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+            if sqlstate == "42703":
+                return {}
+            raise
+
     def to_domain(
         self,
         entity: BookedService,
@@ -31,7 +51,9 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         provider_phone: str | None = None,
         provider_email: str | None = None,
         service_title: str | None = None,
+        hire: dict[str, Any] | None = None,
     ) -> BookingDetailDomain:
+        hire = hire or {}
         cust_name = customer_name or f"{entity.first_name} {entity.last_name}".strip() or "Customer"
         return BookingDetailDomain(
             id=entity.id,
@@ -57,6 +79,11 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             booking_address=entity.booking_address,
             admin_commission=float(entity.admin_commission) if entity.admin_commission is not None else None,
             admin_note=entity.admin_note,
+            hire_stage=hire.get("hire_stage"),
+            testing_started_at=hire.get("testing_started_at"),
+            testing_ends_at=hire.get("testing_ends_at"),
+            hire_cancelled_from=hire.get("hire_cancelled_from"),
+            needs_discussion=bool(hire.get("needs_discussion")),
             is_archived=entity.is_archived,
             created_at=entity.created_at,
         )
@@ -94,6 +121,8 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
 
         stmt = stmt.order_by(BookedService.created_at.desc()).offset(offset).limit(limit)
         res = await self.session.execute(stmt)
+        rows = res.all()
+        hire_by_id = await self._load_hire_fields([row[0].id for row in rows])
 
         items: list[BookingDetailDomain] = []
         for (
@@ -108,7 +137,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             c_phone,
             c_email,
             srv_name,
-        ) in res.all():
+        ) in rows:
             prov_name = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
             cust_name = f"{c_first or ''} {c_last or ''}".strip() or f"{b.first_name} {b.last_name}".strip() or "Customer"
             items.append(
@@ -121,6 +150,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
                     provider_phone=p_phone,
                     provider_email=p_email,
                     service_title=srv_name,
+                    hire=hire_by_id.get(b.id),
                 )
             )
         return items
@@ -164,6 +194,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         ) = row
         prov_name = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
         cust_name = f"{c_first or ''} {c_last or ''}".strip() or f"{b.first_name} {b.last_name}".strip() or "Customer"
+        hire_by_id = await self._load_hire_fields([b.id])
         return self.to_domain(
             b,
             customer_name=cust_name,
@@ -173,6 +204,7 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             provider_phone=p_phone,
             provider_email=p_email,
             service_title=srv_name,
+            hire=hire_by_id.get(b.id),
         )
 
     async def update_status(

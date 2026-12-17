@@ -35,6 +35,12 @@ class BookingDetailResponseItem(BaseModel):
     booking_address: dict[str, Any] | None = Field(default=None, serialization_alias="bookingAddress")
     admin_commission: float | None = Field(default=None, serialization_alias="adminCommission")
     admin_note: str | None = Field(default=None, serialization_alias="adminNote")
+    hire_stage: str | None = Field(default=None, serialization_alias="hireStage")
+    testing_started_at: datetime | None = Field(default=None, serialization_alias="testingStartedAt")
+    testing_ends_at: datetime | None = Field(default=None, serialization_alias="testingEndsAt")
+    hire_cancelled_from: str | None = Field(default=None, serialization_alias="hireCancelledFrom")
+    needs_discussion: bool = Field(default=False, serialization_alias="needsDiscussion")
+    clearance_meta: dict[str, Any] | None = Field(default=None, serialization_alias="clearanceMeta")
     is_archived: bool = Field(serialization_alias="isArchived")
     created_at: datetime = Field(serialization_alias="createdAt")
 

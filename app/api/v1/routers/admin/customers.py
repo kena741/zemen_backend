@@ -40,6 +40,7 @@ from app.core.security.admin_deps import (
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.customer_service import CustomerAdminService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.provider_wallet_repo import ProviderWalletRepository
@@ -67,6 +68,7 @@ def _get_customer_services(
         customer_repo=cust_repo,
         provider_repo=prov_repo,
         audit_service=audit_service,
+        auth_repo=AuthRepository(db),
     )
     return service, wallet_repo
 

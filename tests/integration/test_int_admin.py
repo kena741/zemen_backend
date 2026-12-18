@@ -455,3 +455,193 @@ async def test_admin_withdrawal_deducts_on_approval_and_refunds_on_reject(
 
     await db_session.refresh(prov_row)
     assert Decimal(prov_row.wallet_amount) == Decimal("600.00")
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_provider_allows_resignup_customer_and_provider(
+    client: AsyncClient,
+    seed_admin,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    _, _, _, admin_token = await seed_admin()
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    phone = f"+2519{secrets.randbelow(90000000) + 10000000}"
+    email = f"reprov_{secrets.token_hex(4)}@example.com"
+
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/provider",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "Deleted",
+            "lastName": "Provider",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+    prov_id = signup_resp.json()["providerId"]
+    user_id = signup_resp.json()["user"]["id"]
+
+    del_resp = await client.delete(
+        f"/api/v1/admin/providers/{prov_id}",
+        headers=admin_headers,
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    user_row = (
+        await db_session.execute(select(User).where(User.id == user_id))
+    ).scalar_one()
+    assert user_row.deleted_at is not None
+    assert user_row.is_active is False
+
+    # User can sign up again as customer or provider with the same email & phone
+    cust_signup = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "New",
+            "lastName": "Customer",
+        },
+    )
+    assert cust_signup.status_code == 201, cust_signup.text
+
+    prov_resignup = await client.post(
+        "/api/v1/auth/signup/provider",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "New",
+            "lastName": "Provider",
+        },
+    )
+    assert prov_resignup.status_code == 201, prov_resignup.text
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_admin_created_provider_allows_customer_signup(
+    client: AsyncClient,
+    seed_admin,
+):
+    _, _, _, admin_token = await seed_admin()
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    phone = f"+2519{secrets.randbelow(90000000) + 10000000}"
+    email = f"admprov_{secrets.token_hex(4)}@example.com"
+
+    create_resp = await client.post(
+        "/api/v1/admin/providers",
+        json={
+            "firstName": "Admin",
+            "lastName": "Created",
+            "email": email,
+            "phone": phone,
+        },
+        headers=admin_headers,
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    prov_id = create_resp.json()["data"]["id"]
+
+    del_resp = await client.delete(
+        f"/api/v1/admin/providers/{prov_id}",
+        headers=admin_headers,
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    cust_signup = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "Now",
+            "lastName": "Customer",
+        },
+    )
+    assert cust_signup.status_code == 201, cust_signup.text
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_converted_provider_preserves_shared_customer_user(
+    admin_client,
+    seed_customer,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    client, _ = admin_client
+    cust, user_id, _, _ = await seed_customer()
+
+    conv_resp = await client.post(f"/api/v1/admin/customers/{cust.id}/convert-to-provider")
+    assert conv_resp.status_code == 200, conv_resp.text
+    prov_id = conv_resp.json()["data"]["id"]
+
+    del_resp = await client.delete(f"/api/v1/admin/providers/{prov_id}")
+    assert del_resp.status_code == 200, del_resp.text
+
+    user_row = (
+        await db_session.execute(select(User).where(User.id == user_id))
+    ).scalar_one()
+    assert user_row.deleted_at is None
+    assert user_row.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_customer_allows_resignup_customer(
+    client: AsyncClient,
+    seed_admin,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    _, _, _, admin_token = await seed_admin()
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    phone = f"+2519{secrets.randbelow(90000000) + 10000000}"
+    email = f"recust_{secrets.token_hex(4)}@example.com"
+
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "Deleted",
+            "lastName": "Customer",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+    cust_id = signup_resp.json()["customerId"]
+    user_id = signup_resp.json()["user"]["id"]
+
+    del_resp = await client.delete(
+        f"/api/v1/admin/customers/{cust_id}",
+        headers=admin_headers,
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    user_row = (
+        await db_session.execute(select(User).where(User.id == user_id))
+    ).scalar_one()
+    assert user_row.deleted_at is not None
+    assert user_row.is_active is False
+
+    resignup_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": "Password123!",
+            "firstName": "Restored",
+            "lastName": "Customer",
+        },
+    )
+    assert resignup_resp.status_code == 201, resignup_resp.text

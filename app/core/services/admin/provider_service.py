@@ -23,6 +23,7 @@ from app.domain.verification import (
     DocumentDeliveryDomain,
     ProviderDocumentRequestDomain,
 )
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_bank_repo import ProviderBankRepository
@@ -57,6 +58,7 @@ class ProviderAdminService:
         fcm_service: FCMService | None = None,
         doc_type_repo: DocumentTypeRepository | None = None,
         request_repo: ProviderDocumentRequestRepository | None = None,
+        auth_repo: AuthRepository | None = None,
     ) -> None:
         self.provider_repo = provider_repo
         self.bank_repo = bank_repo
@@ -66,6 +68,7 @@ class ProviderAdminService:
         self.fcm_service = fcm_service or get_fcm_service()
         self.doc_type_repo = doc_type_repo
         self.request_repo = request_repo
+        self.auth_repo = auth_repo or AuthRepository(provider_repo.session)
 
     async def list_providers(self, include_archived: bool = True) -> list[ProviderDomain]:
         return await self.provider_repo.list_providers(include_archived=include_archived)
@@ -253,6 +256,9 @@ class ProviderAdminService:
         deleted = await self.provider_repo.delete(provider_id)
         if not deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+
+        if p.user_id is not None:
+            await self.auth_repo.soft_delete_user_if_unlinked(p.user_id)
 
         await self.audit_service.log_action(
             action="delete",

@@ -58,6 +58,7 @@ from app.core.services.admin.provider_activation_service import ProviderActivati
 from app.core.services.admin.provider_hire_service import ProviderHireAdminService
 from app.core.services.admin.provider_service import ProviderAdminService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_bank_repo import ProviderBankRepository
@@ -112,6 +113,7 @@ def _get_services(
         audit_service=audit_service,
         doc_type_repo=DocumentTypeRepository(db),
         request_repo=ProviderDocumentRequestRepository(db),
+        auth_repo=AuthRepository(db),
     )
     hire_service = ProviderHireAdminService(
         booking_repo=booking_repo,

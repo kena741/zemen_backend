@@ -11,7 +11,8 @@ from sqlalchemy import Select, func, select, update
 from app.core.utils.phone import get_phone_search_variants, normalize_ethiopian_phone
 from app.domain.auth import UserCredentialsDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.identity import Customer, Provider
+from app.persistence.sqlalchemy.models.admin import Admin
+from app.persistence.sqlalchemy.models.identity import Customer, Handyman, Provider
 from app.persistence.sqlalchemy.models.users import User, UserRefreshToken
 
 
@@ -234,6 +235,7 @@ class AuthRepository(BaseRepository[User, UserCredentialsDomain]):
         stmt = (
             update(User)
             .where(User.id == user_id)
+            .where(User.deleted_at.is_(None))
             .values(
                 is_active=False,
                 deleted_at=func.now(),
@@ -243,4 +245,21 @@ class AuthRepository(BaseRepository[User, UserCredentialsDomain]):
         res = await self.session.execute(stmt)
         await self.session.flush()
         return res.rowcount > 0
+
+    async def has_linked_profiles(self, user_id: UUID) -> bool:
+        """Return True if any Customer, Provider, Handyman, or Admin profile references user_id."""
+        for profile_model in (Customer, Provider, Handyman, Admin):
+            stmt = select(profile_model.id).where(profile_model.user_id == user_id).limit(1)
+            res = await self.session.execute(stmt)
+            if res.scalar_one_or_none() is not None:
+                return True
+        return False
+
+    async def soft_delete_user_if_unlinked(self, user_id: UUID) -> bool:
+        """Soft-delete user and revoke refresh tokens when no profiles still reference user_id."""
+        if await self.has_linked_profiles(user_id):
+            return False
+        deleted = await self.soft_delete_user(user_id)
+        await self.revoke_refresh_tokens(user_id)
+        return deleted
 

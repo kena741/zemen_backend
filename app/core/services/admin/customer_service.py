@@ -23,6 +23,7 @@ from app.domain.customer import (
     CustomerStatsDomain,
 )
 from app.domain.provider import ProviderBookingHistoryItemDomain, ProviderDomain
+from app.persistence.repositories.auth_repo import AuthRepository
 from app.persistence.repositories.customer_repo import CustomerRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.models.booking import BookedService
@@ -65,11 +66,13 @@ class CustomerAdminService:
         provider_repo: ProviderRepository,
         audit_service: AdminAuditService,
         fcm_service: FCMService | None = None,
+        auth_repo: AuthRepository | None = None,
     ) -> None:
         self.customer_repo = customer_repo
         self.provider_repo = provider_repo
         self.audit_service = audit_service
         self.fcm_service = fcm_service or get_fcm_service()
+        self.auth_repo = auth_repo or AuthRepository(customer_repo.session)
 
     async def list_customers(self, include_archived: bool = True) -> list[CustomerDomain]:
         return await self.customer_repo.list_customers(include_archived=include_archived)
@@ -220,6 +223,9 @@ class CustomerAdminService:
         deleted = await self.customer_repo.delete(customer_id)
         if not deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+
+        if c.user_id is not None:
+            await self.auth_repo.soft_delete_user_if_unlinked(c.user_id)
 
         await self.audit_service.log_action(
             action="delete",

@@ -9,7 +9,7 @@ Covers:
   - Operations: GET /admin/customers, GET /admin/providers, GET /admin/bookings
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import secrets
 from uuid import uuid4
 
@@ -743,3 +743,154 @@ async def test_admin_register_lead_customer_succeeds_without_fk_error(
     user_row = (
         await db_session.execute(select(User).where(User.id == user_id))
     ).scalar_one()
+    assert user_row.role == "customer"
+
+
+@pytest.mark.asyncio
+async def test_admin_providers_openapi_schemas_are_typed(client: AsyncClient):
+    from app.api import create_app
+
+    spec = create_app().openapi()
+    checked = 0
+    for path, methods in spec["paths"].items():
+        for method, op in methods.items():
+            if "admin-providers" not in op.get("tags", []):
+                continue
+            checked += 1
+            resp = op["responses"].get("200") or op["responses"].get("201")
+            assert resp is not None, f"Missing success response on {method.upper()} {path}"
+            schema = resp["content"]["application/json"]["schema"]
+            if path.endswith("/providers/service-counts"):
+                assert schema.get("type") == "object"
+            else:
+                assert "$ref" in schema, f"Missing $ref response schema on {method.upper()} {path}: {schema}"
+
+            if method.lower() in ("post", "put", "patch"):
+                req_schema = op["requestBody"]["content"]["application/json"]["schema"]
+                assert "$ref" in req_schema, f"Missing $ref request schema on {method.upper()} {path}: {req_schema}"
+
+    assert checked == 24
+
+
+@pytest.mark.asyncio
+async def test_admin_providers_typed_endpoints_flow(
+    admin_client,
+    seed_customer,
+    seed_provider,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    client, _ = admin_client
+    cust, _, _, _ = await seed_customer()
+
+    suffix = secrets.randbelow(90000000) + 10000000
+    local_phone = f"09{suffix}"
+    expected_phone = f"+2519{suffix}"
+
+    # 1. Create provider with adminNote, empty email, local phone
+    create_resp = await client.post(
+        "/api/v1/admin/providers",
+        json={
+            "firstName": "Biruk",
+            "lastName": "Tadesse",
+            "phoneNumber": local_phone,
+            "email": "",
+            "adminNote": "Verified at office",
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    created = create_resp.json()
+    prov_id = created["data"]["id"]
+    assert created["data"]["phoneNumber"] == expected_phone
+    assert created["data"]["adminNote"] == "Verified at office"
+    assert created["sms"]["recipient"] == expected_phone
+    assert created["sms"]["sent"] is False
+
+    user_row = (
+        await db_session.execute(select(User).where(User.id == created["data"]["userId"]))
+    ).scalar_one()
+    assert user_row.role == "provider"
+
+    # 2. Patch and get company profile
+    patch_comp = await client.patch(
+        f"/api/v1/admin/providers/{prov_id}/company",
+        json={
+            "companyName": "Biruk Plumbing PLC",
+            "companyVerificationStatus": "approved",
+            "profileBio": "Licensed plumbing services",
+        },
+    )
+    assert patch_comp.status_code == 200, patch_comp.text
+    comp_data = patch_comp.json()["data"]
+    assert comp_data["company"]["companyName"] == "Biruk Plumbing PLC"
+    assert comp_data["verification"]["status"] == "approved"
+
+    get_comp = await client.get(f"/api/v1/admin/providers/{prov_id}/company")
+    assert get_comp.status_code == 200, get_comp.text
+    assert get_comp.json()["data"]["company"]["profileBio"] == "Licensed plumbing services"
+
+    # 3. Log past hire + update hire follow-up note
+    past_date = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    hire_resp = await client.post(
+        f"/api/v1/admin/providers/{prov_id}/bookings",
+        json={
+            "customerId": str(cust.id),
+            "bookingDate": past_date,
+            "amount": 1200.0,
+            "note": "Pipe repair",
+            "adminNote": "Initial note",
+        },
+    )
+    assert hire_resp.status_code == 200, hire_resp.text
+    booking_id = hire_resp.json()["data"]["id"]
+    assert hire_resp.json()["data"]["amount"] == 1200.0
+
+    note_resp = await client.patch(
+        f"/api/v1/admin/providers/{prov_id}/bookings",
+        json={
+            "bookingId": booking_id,
+            "adminNote": "Followed up with customer",
+        },
+    )
+    assert note_resp.status_code == 200, note_resp.text
+    assert note_resp.json()["data"]["followUp"] == "Followed up with customer"
+
+    # 4. Activation payment: manual -> verify -> reconcile
+    act_resp = await client.post(
+        "/api/v1/admin/activate-payment",
+        json={
+            "providerId": prov_id,
+            "mode": "manual",
+            "feeAmount": 500.0,
+            "note": "Cash at desk",
+        },
+    )
+    assert act_resp.status_code == 200, act_resp.text
+    assert act_resp.json()["status"] == "success"
+    assert act_resp.json()["mode"] == "manual"
+
+    ver_resp = await client.post(
+        "/api/v1/admin/activate-payment/verify",
+        json={"providerId": prov_id},
+    )
+    assert ver_resp.status_code == 200, ver_resp.text
+    assert ver_resp.json()["already_paid"] is True
+
+    rec_resp = await client.post(
+        "/api/v1/admin/activate-payment/reconcile",
+        json={"providerId": prov_id, "feeAmount": 500.0, "note": "Reconciled"},
+    )
+    assert rec_resp.status_code == 200, rec_resp.text
+    assert rec_resp.json()["status"] == "reconciled"
+
+    # 5. Push readiness
+    push_ready = await client.get(f"/api/v1/admin/push/providers/{prov_id}")
+    assert push_ready.status_code == 200, push_ready.text
+    assert push_ready.json()["fcmRegistered"] is False
+
+    # 6. Delete provider (provider without bookings)
+    prov_to_delete, _, _, _ = await seed_provider()
+    del_resp = await client.delete(f"/api/v1/admin/providers/{prov_to_delete.id}")
+    assert del_resp.status_code == 200, del_resp.text

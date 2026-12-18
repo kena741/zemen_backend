@@ -61,15 +61,25 @@ class ProviderSingleResponse(BaseModel):
     data: ProviderItemResponse
 
 
+class ProviderSmsResult(BaseModel):
+    sent: bool
+    recipient: str | None = None
+    error: str | None = None
+
+
 class ProviderCreateResponse(BaseModel):
     data: ProviderItemResponse
     temporary_password: str = Field(serialization_alias="temporaryPassword")
-    sms: dict[str, Any]
+    sms: ProviderSmsResult
 
 
 class ProviderArchiveResponse(BaseModel):
     ok: bool = True
     archived_at: datetime | None = Field(default=None, serialization_alias="archivedAt")
+
+
+class ProviderDeleteResponse(BaseModel):
+    ok: bool = True
 
 
 class BankMethodItemResponse(BaseModel):
@@ -123,13 +133,24 @@ class CompanyItemResponse(BaseModel):
 
 
 class CompanyVerificationInfo(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     status: str | None = None
-    license_url: str | None = Field(default=None, serialization_alias="licenseUrl")
-    rejection_reason: str | None = Field(default=None, serialization_alias="rejectionReason")
+    license_url: str | None = Field(
+        default=None, alias="licenseUrl", serialization_alias="licenseUrl"
+    )
+    rejection_reason: str | None = Field(
+        default=None, alias="rejectionReason", serialization_alias="rejectionReason"
+    )
+
+
+class CompanyProfileData(BaseModel):
+    company: CompanyItemResponse | None = None
+    verification: CompanyVerificationInfo
 
 
 class CompanyProfileResponse(BaseModel):
-    data: dict[str, Any]
+    data: CompanyProfileData
 
 
 class ProviderBookingHistoryItemResponse(BaseModel):
@@ -186,8 +207,33 @@ class ProviderWalletStatsResponse(BaseModel):
     ledger_matches_stored: bool = Field(serialization_alias="ledgerMatchesStored")
 
 
+class ProviderWalletTransactionItemResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    amount: float | None = None
+    created_date: str | None = Field(
+        default=None, alias="createdDate", serialization_alias="createdDate"
+    )
+    is_credit: bool | None = Field(
+        default=None, alias="isCredit", serialization_alias="isCredit"
+    )
+    note: str | None = None
+    payment_type: str | None = Field(
+        default=None, alias="paymentType", serialization_alias="paymentType"
+    )
+    transaction_id: str | None = Field(
+        default=None, alias="transactionId", serialization_alias="transactionId"
+    )
+    type: str | None = None
+    user_id: str | None = Field(default=None, alias="userId", serialization_alias="userId")
+    provider_id: str | None = Field(
+        default=None, alias="providerId", serialization_alias="providerId"
+    )
+
+
 class ProviderWalletHistoryResponse(BaseModel):
-    data: list[dict[str, Any]]
+    data: list[ProviderWalletTransactionItemResponse]
     stats: ProviderWalletStatsResponse
 
 
@@ -212,13 +258,18 @@ class DocumentDeliveryItemResponse(BaseModel):
     storage_path: str | None = Field(default=None, serialization_alias="storagePath")
 
 
+class ProviderPushDispatchResult(BaseModel):
+    sent: bool = False
+    message_id: str | None = None
+
+
 class DocumentDeliveryListResponse(BaseModel):
     deliveries: list[DocumentDeliveryItemResponse]
 
 
 class DocumentDeliverySendResponse(BaseModel):
     delivery: DocumentDeliveryItemResponse
-    push: dict[str, Any]
+    push: ProviderPushDispatchResult
 
 
 class DocumentRequestItemResponse(BaseModel):
@@ -243,7 +294,66 @@ class DocumentRequestListResponse(BaseModel):
 
 class DocumentRequestSendResponse(BaseModel):
     request: DocumentRequestItemResponse
-    push: dict[str, Any]
+    push: ProviderPushDispatchResult
+
+
+class PastHireItemResponse(BaseModel):
+    id: str
+    amount: float
+
+
+class LogPastHireResponse(BaseModel):
+    data: PastHireItemResponse
+
+
+class HireFollowUpNoteItemResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    follow_up: str = Field(alias="followUp", serialization_alias="followUp")
+
+
+class UpdateHireNoteResponse(BaseModel):
+    data: HireFollowUpNoteItemResponse
+
+
+class ProviderPushSendResponse(BaseModel):
+    sent: bool
+    message_id: str | None = None
+
+
+class ActivatePaymentResponse(BaseModel):
+    status: str
+    mode: str
+    provider_id: str
+    provider_name: str
+    tx_ref: str
+    fee_amount: float
+    note: str | None = None
+    activation_paid_at: str | None = None
+    checkout_url: str | None = None
+
+
+class VerifyActivationPaymentResponse(BaseModel):
+    status: str
+    provider_id: str
+    activation_paid_at: str | None = None
+    already_paid: bool | None = None
+    chapa_status: str | None = None
+    message: str | None = None
+
+
+class ReconcileActivationPaymentResponse(BaseModel):
+    status: str
+    provider_id: str
+    tx_ref: str
+    activation_paid_at: str
+
+
+class PushReadinessDebugResponse(BaseModel):
+    provider_id: str
+    user_id: str
+    fcm_token_preview: str | None = None
 
 
 class PushReadinessResponse(BaseModel):
@@ -253,5 +363,5 @@ class PushReadinessResponse(BaseModel):
     name: str | None = None
     sms_ready: bool = Field(serialization_alias="smsReady")
     sms_recipient: str | None = Field(default=None, serialization_alias="smsRecipient")
-    debug: dict[str, Any] = Field(default_factory=dict)
+    debug: PushReadinessDebugResponse | dict[str, Any] = Field(default_factory=dict)
 

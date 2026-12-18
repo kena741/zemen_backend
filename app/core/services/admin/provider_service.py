@@ -14,6 +14,7 @@ from app.core.auth.hashing import hash_password
 from app.core.notifications.fcm import FCMService, get_fcm_service
 from app.core.security.admin_deps import AdminContext
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.provider import (
     BankMethodDomain,
     CompanyDomain,
@@ -90,15 +91,39 @@ class ProviderAdminService:
         phone: str | None = None,
         country_code: str | None = "+251",
         password: str | None = None,
+        admin_note: str | None = None,
         ctx: AdminContext | None = None,
     ) -> tuple[ProviderDomain, str, dict[str, Any]]:
-        clean_email = email.strip().lower() if email else None
+        clean_email = email.strip().lower() if email and email.strip() else None
+        clean_phone = normalize_ethiopian_phone(phone) if phone and phone.strip() else None
+        clean_note = admin_note.strip() if admin_note and admin_note.strip() else None
+
         if clean_email:
             existing = await self.provider_repo.get_by_email(clean_email)
             if existing:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Provider with email '{clean_email}' already exists",
+                )
+            existing_user = await self.auth_repo.get_by_email(clean_email, role="provider")
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Provider with email '{clean_email}' already exists",
+                )
+
+        if clean_phone:
+            existing_phone = await self.provider_repo.get_by_phone(clean_phone)
+            if existing_phone:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Provider with phone '{clean_phone}' already exists",
+                )
+            existing_phone_user = await self.auth_repo.get_by_phone(clean_phone, role="provider")
+            if existing_phone_user:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Provider with phone '{clean_phone}' already exists",
                 )
 
         temp_pwd = password or _generate_temp_password()
@@ -109,17 +134,19 @@ class ProviderAdminService:
         now = datetime.now(timezone.utc)
         user_entity = User(
             id=user_id,
+            role="provider",
             email=clean_email,
-            phone=phone,
+            phone=clean_phone,
             hashed_password=hashed_pwd,
             is_active=True,
             created_at=now,
             updated_at=now,
         )
         self.provider_repo.session.add(user_entity)
+        await self.provider_repo.session.flush()
 
         # Generate unique slug
-        base_name = f"{first_name or ''} {last_name or ''}".strip() or phone or "provider"
+        base_name = f"{first_name or ''} {last_name or ''}".strip() or clean_phone or "provider"
         slug = _generate_slug(base_name)
         for _ in range(25):
             slug_exists = await self.provider_repo.get_by_slug(slug)
@@ -135,7 +162,7 @@ class ProviderAdminService:
             first_name=first_name,
             last_name=last_name,
             user_name=f"{first_name or ''} {last_name or ''}".strip() or None,
-            phone_number=phone,
+            phone_number=clean_phone,
             country_code=country_code,
             slug=slug,
             active=True,
@@ -146,6 +173,7 @@ class ProviderAdminService:
             company_verification_status="not_submitted",
             verified_subcategory_ids=[],
             social_links={},
+            admin_note=clean_note,
             created_at=now,
             updated_at=now,
         )
@@ -161,7 +189,7 @@ class ProviderAdminService:
 
         sms_result = {
             "sent": False,
-            "recipient": phone,
+            "recipient": clean_phone,
             "error": "SMS gateway credentials not configured",
         }
 
@@ -333,12 +361,18 @@ class ProviderAdminService:
         provider = await self.get_provider(provider_id)
 
         prov_updates: dict[str, Any] = {}
-        if "companyVerificationStatus" in payload:
-            prov_updates["company_verification_status"] = payload["companyVerificationStatus"]
-        if "companyLicenseUrl" in payload:
-            prov_updates["company_license_url"] = payload["companyLicenseUrl"]
-        if "companyRejectionReason" in payload:
-            prov_updates["company_rejection_reason"] = payload["companyRejectionReason"]
+        if "companyVerificationStatus" in payload or "company_verification_status" in payload:
+            prov_updates["company_verification_status"] = payload.get(
+                "companyVerificationStatus", payload.get("company_verification_status")
+            )
+        if "companyLicenseUrl" in payload or "company_license_url" in payload:
+            prov_updates["company_license_url"] = payload.get(
+                "companyLicenseUrl", payload.get("company_license_url")
+            )
+        if "companyRejectionReason" in payload or "company_rejection_reason" in payload:
+            prov_updates["company_rejection_reason"] = payload.get(
+                "companyRejectionReason", payload.get("company_rejection_reason")
+            )
 
         if prov_updates:
             prov_updates["updated_at"] = datetime.now(timezone.utc)
@@ -346,18 +380,19 @@ class ProviderAdminService:
             if updated_p:
                 provider = updated_p
 
+        comp_name = payload.get("companyName") if "companyName" in payload else payload.get("company_name")
         company_fields = {
             k: v
             for k, v in {
-                "name": payload.get("name") or payload.get("companyName"),
-                "company_name": payload.get("companyName"),
+                "name": payload.get("name") or comp_name,
+                "company_name": comp_name,
                 "website": payload.get("website"),
                 "industry": payload.get("industry"),
-                "company_size": payload.get("companySize"),
+                "company_size": payload.get("companySize") or payload.get("company_size"),
                 "headquarters": payload.get("headquarters"),
                 "founded": payload.get("founded"),
-                "profile_bio": payload.get("profileBio"),
-                "banner_image": payload.get("bannerImage"),
+                "profile_bio": payload.get("profileBio") or payload.get("profile_bio"),
+                "banner_image": payload.get("bannerImage") or payload.get("banner_image"),
             }.items()
             if v is not None
         }

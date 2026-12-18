@@ -894,3 +894,159 @@ async def test_admin_providers_typed_endpoints_flow(
     prov_to_delete, _, _, _ = await seed_provider()
     del_resp = await client.delete(f"/api/v1/admin/providers/{prov_to_delete.id}")
     assert del_resp.status_code == 200, del_resp.text
+    assert del_resp.json() == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_admin_create_customer_sends_password_sms(
+    client: AsyncClient,
+    seed_admin,
+):
+    from app.core.sms.provider import MockSMSProvider, get_sms_provider, set_sms_provider
+
+    _, _, _, admin_token = await seed_admin()
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    prev_provider = get_sms_provider()
+    mock_sms = MockSMSProvider()
+    set_sms_provider(mock_sms)
+    try:
+        suffix = secrets.randbelow(90000000) + 10000000
+        local_phone = f"09{suffix}"
+        expected_phone = f"+2519{suffix}"
+
+        resp = await client.post(
+            "/api/v1/admin/customers",
+            json={
+                "firstName": "Hanna",
+                "lastName": "Bekele",
+                "phone": local_phone,
+                "adminNote": "Created with SMS",
+            },
+            headers=admin_headers,
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        temp_pwd = body["temporaryPassword"]
+        assert body["sms"] == {"sent": True, "recipient": expected_phone, "error": None}
+        assert len(mock_sms.dispatched_messages) == 1
+        assert mock_sms.dispatched_messages[0]["recipient"] == expected_phone
+        assert mock_sms.dispatched_messages[0]["message"] == (
+            "Hello Hanna! Thank you for choosing Zemen Service. "
+            "Your Zemen Service customer account has been opened. "
+            f"Log in with your phone number and this temporary password: {temp_pwd}. "
+            "You can change your password after logging in."
+        )
+
+        # Customer can log in using the password dispatched via SMS
+        login_resp = await client.post(
+            "/api/v1/auth/login/customer",
+            json={"phone": expected_phone, "password": temp_pwd},
+        )
+        assert login_resp.status_code == 200, login_resp.text
+    finally:
+        set_sms_provider(prev_provider)
+
+
+@pytest.mark.asyncio
+async def test_admin_send_temporary_password_sms_and_502_on_failure(
+    client: AsyncClient,
+    seed_admin,
+    seed_user,
+):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.core.sms.provider import MockSMSProvider, get_sms_provider, set_sms_provider
+
+    _, _, _, admin_token = await seed_admin()
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    phone = f"+2519{secrets.randbelow(90000000) + 10000000}"
+    email = f"temppwd_{secrets.token_hex(4)}@example.com"
+    old_password = "OldPassword123!"
+
+    signup_resp = await client.post(
+        "/api/v1/auth/signup/customer",
+        json={
+            "email": email,
+            "phone": phone,
+            "password": old_password,
+            "firstName": "Mekdes",
+            "lastName": "Girma",
+        },
+    )
+    assert signup_resp.status_code == 201, signup_resp.text
+    user_id = signup_resp.json()["user"]["id"]
+    old_refresh = signup_resp.json()["refreshToken"]
+
+    prev_provider = get_sms_provider()
+    mock_sms = MockSMSProvider()
+    set_sms_provider(mock_sms)
+    try:
+        # 1. Admin generates and sends a new temporary password via SMS
+        reset_resp = await client.post(
+            f"/api/v1/admin/users/{user_id}/send-temporary-password",
+            headers=admin_headers,
+        )
+        assert reset_resp.status_code == 200, reset_resp.text
+        reset_body = reset_resp.json()
+        new_pwd = reset_body["temporaryPassword"]
+        assert new_pwd != old_password
+        assert reset_body["ok"] is True
+        assert reset_body["userId"] == user_id
+        assert reset_body["sms"] == {"sent": True, "recipient": phone, "error": None}
+        assert len(mock_sms.dispatched_messages) == 1
+        assert new_pwd in mock_sms.dispatched_messages[0]["message"]
+        assert "Mekdes" in mock_sms.dispatched_messages[0]["message"]
+
+        # Old password fails, new password succeeds, prior refresh token is revoked
+        old_login = await client.post(
+            "/api/v1/auth/login/customer",
+            json={"phone": phone, "password": old_password},
+        )
+        assert old_login.status_code == 401
+
+        new_login = await client.post(
+            "/api/v1/auth/login/customer",
+            json={"phone": phone, "password": new_pwd},
+        )
+        assert new_login.status_code == 200, new_login.text
+
+        restore_resp = await client.post(
+            "/api/v1/auth/session/restore",
+            json={"refreshToken": old_refresh},
+        )
+        assert restore_resp.status_code == 401
+
+        # 2. SMS gateway failure returns 502 and leaves current password intact
+        failing_sms = MagicMock()
+        failing_sms.send_sms = AsyncMock(return_value=False)
+        set_sms_provider(failing_sms)
+
+        fail_resp = await client.post(
+            f"/api/v1/admin/users/{user_id}/send-temporary-password",
+            headers=admin_headers,
+        )
+        assert fail_resp.status_code == 502
+
+        still_works = await client.post(
+            "/api/v1/auth/login/customer",
+            json={"phone": phone, "password": new_pwd},
+        )
+        assert still_works.status_code == 200
+
+        # 3. Unknown user -> 404
+        missing_resp = await client.post(
+            f"/api/v1/admin/users/{uuid4()}/send-temporary-password",
+            headers=admin_headers,
+        )
+        assert missing_resp.status_code == 404
+
+        # 4. User without phone -> 400
+        no_phone_uid, _ = await seed_user(phone="", email=f"nophone_{secrets.token_hex(4)}@example.com")
+        no_phone_resp = await client.post(
+            f"/api/v1/admin/users/{no_phone_uid}/send-temporary-password",
+            headers=admin_headers,
+        )
+        assert no_phone_resp.status_code == 400
+    finally:
+        set_sms_provider(prev_provider)

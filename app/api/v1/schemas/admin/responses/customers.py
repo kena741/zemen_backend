@@ -50,10 +50,16 @@ class CustomerListResponse(BaseModel):
     data: list[CustomerItemResponse]
 
 
+class CustomerSmsResult(BaseModel):
+    sent: bool
+    recipient: str | None = None
+    error: str | None = None
+
+
 class CustomerCreateResponse(BaseModel):
     data: CustomerItemResponse
     temporary_password: str = Field(serialization_alias="temporaryPassword")
-    sms: dict[str, Any]
+    sms: CustomerSmsResult
 
 
 class CustomerJobRequestItemResponse(BaseModel):

@@ -15,6 +15,10 @@ from app.core.auth.hashing import hash_password
 from app.core.notifications.fcm import FCMService, get_fcm_service
 from app.core.security.admin_deps import AdminContext
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.services.admin.user_account_service import (
+    build_customer_account_sms,
+    dispatch_password_sms,
+)
 from app.core.sms.provider import get_sms_provider
 from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.customer import (
@@ -181,19 +185,17 @@ class CustomerAdminService:
         )
         domain = await self.customer_repo.create(customer_entity)
 
+        sms_message = build_customer_account_sms(first_name=first_name, password=temp_pwd)
+        sms_result = await dispatch_password_sms(clean_phone, sms_message)
+
         await self.audit_service.log_action(
             action="create",
             resource_type="customer",
             resource_id=str(domain.id),
             summary=f"Created customer '{domain.full_name}' ({domain.phone})",
             ctx=ctx,
+            metadata={"sms_sent": sms_result["sent"]},
         )
-
-        sms_result = {
-            "sent": False,
-            "recipient": clean_phone,
-            "error": "SMS gateway credentials not configured",
-        }
 
         return domain, temp_pwd, sms_result
 

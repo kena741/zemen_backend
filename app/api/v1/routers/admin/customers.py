@@ -23,6 +23,7 @@ from app.api.v1.schemas.admin.responses.customers import (
     CustomerJobRequestItemResponse,
     CustomerJobRequestListResponse,
     CustomerListResponse,
+    CustomerSmsResult,
     CustomerStatsResponse,
 )
 from app.api.v1.schemas.admin.responses.providers import (
@@ -150,7 +151,7 @@ async def create_customer(
     return CustomerCreateResponse(
         data=CustomerItemResponse.model_validate(domain),
         temporary_password=temp_pwd,
-        sms=sms,
+        sms=CustomerSmsResult.model_validate(sms),
     )
 
 

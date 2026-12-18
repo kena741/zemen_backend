@@ -144,6 +144,7 @@ async def create_customer(
         email=body.email,
         country_code=body.country_code,
         password=body.password,
+        admin_note=body.admin_note,
         ctx=ctx,
     )
     return CustomerCreateResponse(

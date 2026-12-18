@@ -95,10 +95,17 @@ class CustomerAdminService:
         email: str | None = None,
         country_code: str | None = "+251",
         password: str | None = None,
+        admin_note: str | None = None,
         ctx: AdminContext | None = None,
     ) -> tuple[CustomerDomain, str, dict[str, Any]]:
-        clean_email = email.strip().lower() if email else None
-        clean_phone = "".join(ch for ch in phone if ch.isdigit() or ch == "+")
+        clean_email = email.strip().lower() if email and email.strip() else None
+        clean_phone = normalize_ethiopian_phone(phone)
+        if not clean_phone:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Phone number is required",
+            )
+        clean_note = admin_note.strip() if admin_note and admin_note.strip() else None
 
         if clean_email:
             existing = await self.customer_repo.get_by_email(clean_email)
@@ -107,9 +114,21 @@ class CustomerAdminService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Customer with email '{clean_email}' already exists",
                 )
+            existing_user = await self.auth_repo.get_by_email(clean_email, role="customer")
+            if existing_user:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Customer with email '{clean_email}' already exists",
+                )
 
         existing_phone = await self.customer_repo.get_by_phone(clean_phone)
         if existing_phone:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Customer with phone '{clean_phone}' already exists",
+            )
+        existing_phone_user = await self.auth_repo.get_by_phone(clean_phone, role="customer")
+        if existing_phone_user:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Customer with phone '{clean_phone}' already exists",
@@ -122,6 +141,7 @@ class CustomerAdminService:
         now = datetime.now(timezone.utc)
         user_entity = User(
             id=user_id,
+            role="customer",
             email=clean_email,
             phone=clean_phone,
             hashed_password=hashed_pwd,
@@ -130,6 +150,8 @@ class CustomerAdminService:
             updated_at=now,
         )
         self.customer_repo.session.add(user_entity)
+        # Flush User before inserting Customer so fk_customer_user_id is satisfied (autoflush=False).
+        await self.customer_repo.session.flush()
 
         base_name = f"{first_name} {last_name}".strip()
         slug = _generate_slug(base_name)
@@ -153,6 +175,7 @@ class CustomerAdminService:
             active=True,
             wallet_amount=Decimal("0.0"),
             signup_source="admin",
+            admin_note=clean_note,
             created_at=now,
             updated_at=now,
         )
@@ -543,9 +566,17 @@ class CustomerAdminService:
         user_id = uuid4()
         now = datetime.now(timezone.utc)
         recipient = normalize_ethiopian_phone(local_phone)
+        if await self.auth_repo.get_by_email(email, role="customer") or await self.auth_repo.get_by_phone(
+            recipient, role="customer"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A customer account with this email or phone already exists",
+            )
         self.customer_repo.session.add(
             User(
                 id=user_id,
+                role="customer",
                 email=email,
                 phone=recipient,
                 hashed_password=hash_password(temp_pwd),
@@ -554,6 +585,8 @@ class CustomerAdminService:
                 updated_at=now,
             )
         )
+        # Flush User before updating Customer.user_id so fk_customer_user_id is satisfied.
+        await self.customer_repo.session.flush()
 
         updated = await self.customer_repo.update_customer(
             customer_id,

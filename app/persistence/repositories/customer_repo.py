@@ -167,9 +167,13 @@ class CustomerRepository(BaseRepository[Customer, CustomerDomain]):
         return [self.to_domain(c) for c in res.scalars().all()]
 
     async def get_by_email(self, email: str) -> CustomerDomain | None:
-        stmt = select(self.model).where(func.lower(self.model.email) == email.lower().strip())
+        stmt = (
+            select(self.model)
+            .where(func.lower(self.model.email) == email.lower().strip())
+            .where(self.model.archived_at.is_(None))
+        )
         res = await self.session.execute(stmt)
-        entity = res.scalar_one_or_none()
+        entity = res.scalars().first()
         return self.to_domain(entity) if entity else None
 
     async def get_by_phone(self, phone: str) -> CustomerDomain | None:
@@ -181,7 +185,7 @@ class CustomerRepository(BaseRepository[Customer, CustomerDomain]):
             .where(self.model.archived_at.is_(None))
         )
         res = await self.session.execute(stmt)
-        entity = res.scalar_one_or_none()
+        entity = res.scalars().first()
         return self.to_domain(entity) if entity else None
 
     async def get_by_slug(self, slug: str) -> CustomerDomain | None:

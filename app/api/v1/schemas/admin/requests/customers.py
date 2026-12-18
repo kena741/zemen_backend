@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class CreateCustomerRequest(BaseModel):
@@ -17,6 +17,14 @@ class CreateCustomerRequest(BaseModel):
     email: EmailStr | None = None
     country_code: str | None = Field(default="+251", alias="countryCode")
     password: str | None = None
+    admin_note: str | None = Field(default=None, alias="adminNote")
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class UpdateCustomerNoteRequest(BaseModel):

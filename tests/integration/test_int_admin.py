@@ -645,3 +645,101 @@ async def test_admin_delete_customer_allows_resignup_customer(
         },
     )
     assert resignup_resp.status_code == 201, resignup_resp.text
+
+
+@pytest.mark.asyncio
+async def test_admin_create_customer_with_admin_note_and_phone_normalization(
+    admin_client,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    client, _ = admin_client
+    suffix = secrets.randbelow(90000000) + 10000000
+    local_phone = f"09{suffix}"
+    expected_phone = f"+2519{suffix}"
+
+    resp = await client.post(
+        "/api/v1/admin/customers",
+        json={
+            "firstName": "Selam",
+            "lastName": "Tesfaye",
+            "phone": local_phone,
+            "email": "",
+            "adminNote": "VIP walk-in customer",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    data = body["data"]
+    assert data["firstName"] == "Selam"
+    assert data["lastName"] == "Tesfaye"
+    assert data["phone"] == expected_phone
+    assert data["email"] is None
+    assert data["adminNote"] == "VIP walk-in customer"
+    assert data["signupSource"] == "admin"
+    assert body["temporaryPassword"]
+
+    user_row = (
+        await db_session.execute(select(User).where(User.id == data["userId"]))
+    ).scalar_one()
+    assert user_row.role == "customer"
+    assert user_row.phone == expected_phone
+
+    # Duplicate phone returns 409
+    dup_resp = await client.post(
+        "/api/v1/admin/customers",
+        json={
+            "firstName": "Selam",
+            "lastName": "Duplicate",
+            "phone": expected_phone,
+        },
+    )
+    assert dup_resp.status_code == 409
+
+    # Created customer appears in GET /api/v1/admin/customers with adminNote
+    list_resp = await client.get("/api/v1/admin/customers")
+    assert list_resp.status_code == 200
+    matched = [c for c in list_resp.json()["data"] if c["id"] == data["id"]]
+    assert len(matched) == 1
+    assert matched[0]["adminNote"] == "VIP walk-in customer"
+
+
+@pytest.mark.asyncio
+async def test_admin_register_lead_customer_succeeds_without_fk_error(
+    admin_client,
+    db_session: AsyncSession,
+):
+    from sqlalchemy import select
+    from app.persistence.sqlalchemy.models.users import User
+
+    client, _ = admin_client
+    suffix = secrets.randbelow(90000000) + 10000000
+    local_phone = f"09{suffix}"
+
+    bulk_resp = await client.post(
+        "/api/v1/admin/customers/bulk-leads",
+        json={
+            "leads": [
+                {
+                    "firstName": "Lead",
+                    "lastName": "Customer",
+                    "phone": local_phone,
+                    "adminNote": "From trade show",
+                }
+            ]
+        },
+    )
+    assert bulk_resp.status_code == 200, bulk_resp.text
+    lead_id = bulk_resp.json()["created"][0]["id"]
+
+    reg_resp = await client.post(
+        f"/api/v1/admin/customers/{lead_id}/register",
+        json={},
+    )
+    assert reg_resp.status_code == 200, reg_resp.text
+    user_id = reg_resp.json()["data"]["user_id"]
+    user_row = (
+        await db_session.execute(select(User).where(User.id == user_id))
+    ).scalar_one()

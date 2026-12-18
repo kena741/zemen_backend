@@ -14,9 +14,9 @@ class CustomerItemResponse(BaseModel):
 
     id: UUID
     user_id: UUID | None = Field(default=None, serialization_alias="userId")
-    first_name: str = Field(serialization_alias="firstName")
-    last_name: str = Field(serialization_alias="lastName")
-    phone: str
+    first_name: str | None = Field(default=None, serialization_alias="firstName")
+    last_name: str | None = Field(default=None, serialization_alias="lastName")
+    phone: str | None = None
     email: str | None = None
     country_code: str | None = Field(default="+251", serialization_alias="countryCode")
     user_name: str | None = Field(default=None, serialization_alias="userName")
@@ -25,6 +25,7 @@ class CustomerItemResponse(BaseModel):
     wallet_amount: float = Field(default=0.0, serialization_alias="walletAmount")
     active: bool | None = True
     slug: str | None = None
+    signup_source: str | None = Field(default=None, serialization_alias="signupSource")
     admin_note: str | None = Field(default=None, serialization_alias="adminNote")
     created_at: datetime | None = Field(default=None, serialization_alias="createdAt")
     updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")

@@ -21,16 +21,19 @@ from app.persistence.repositories.mobile_booking_repo import MobileBookingReposi
 from app.persistence.repositories.notification_repo import NotificationRepository
 
 PROVIDER_TRANSITIONS = {
-    "pending": {"accepted", "declined"},
-    "accepted": {"on_going", "in_progress"},
+    "pending": {"accepted", "declined", "rejected"},
+    "accepted": {"on_the_way", "on_going", "in_progress"},
+    "on_the_way": {"on_going", "in_progress", "hold", "completed"},
     "on_going": {"hold", "completed"},
     "in_progress": {"hold", "completed"},
-    "hold": {"on_going", "in_progress"},
+    "hold": {"on_the_way", "on_going", "in_progress"},
 }
 
 _STATUS_NOTIFICATION_COPY: dict[str, tuple[str, str]] = {
     "accepted": ("Booking Accepted", "Your booking for {service} has been accepted."),
     "declined": ("Booking Declined", "Your booking for {service} was declined."),
+    "rejected": ("Booking Rejected", "Your booking for {service} was rejected."),
+    "on_the_way": ("Provider On The Way", "Your provider is on the way for {service}."),
     "on_going": ("Service In Progress", "Your booking for {service} is now in progress."),
     "in_progress": ("Service In Progress", "Your booking for {service} is now in progress."),
     "hold": ("Booking On Hold", "Your booking for {service} has been put on hold."),
@@ -117,7 +120,7 @@ class ProviderBookingsService:
         if reason:
             updates["reason"] = reason
 
-        if target_status in {"on_going", "in_progress"}:
+        if target_status in {"on_the_way", "on_going", "in_progress"}:
             if current_status == "accepted":
                 updates["start_time"] = now
             elif current_status == "hold":
@@ -148,7 +151,7 @@ class ProviderBookingsService:
             title, template = copy
             service_label = updated.service_name or "your booking"
             body = template.format(service=service_label)
-            if reason and reason.strip() and target_status in {"declined", "hold"}:
+            if reason and reason.strip() and target_status in {"declined", "rejected", "hold"}:
                 body = f"{body} Reason: {reason.strip()}"
             await notify_booking_event(
                 self.notification_service,

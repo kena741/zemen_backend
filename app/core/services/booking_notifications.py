@@ -25,8 +25,10 @@ async def notify_booking_event(
     handyman_id: UUID | None = None,
     sender_id: UUID | None = None,
     extra_data: dict[str, Any] | None = None,
+    send_sms: bool = True,
+    sms_body: str | None = None,
 ) -> None:
-    """Persist an in-app notification, emit WebSocket event, and send FCM push safely."""
+    """Persist an in-app notification, emit WebSocket event, send FCM push, and send SMS safely."""
     if not any((user_id, customer_id, provider_id, handyman_id)):
         return
 
@@ -50,6 +52,8 @@ async def notify_booking_event(
             data=payload,
             action_url=route,
             send_push=True,
+            send_sms=send_sms,
+            sms_body=sms_body,
         )
     except Exception as exc:
         logger.warning(

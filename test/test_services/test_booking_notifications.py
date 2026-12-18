@@ -507,3 +507,122 @@ async def test_recurring_booking_scan_notifies_flagged_customers():
     assert kw["notif_type"] == "booking_recurring_due"
     assert kw["customer_id"] == cid
     assert kw["booking_id"] == bid
+    assert kw["send_sms"] is True
+
+
+@pytest.mark.asyncio
+async def test_provider_start_drive_on_the_way_and_rejected_send_sms_notifications():
+    pid, cid, bid = uuid4(), uuid4(), uuid4()
+    cust_uid, prov_uid = uuid4(), uuid4()
+    notif = _make_notif_service()
+
+    booking_repo = MagicMock()
+    booking_repo.session = MagicMock()
+    booking_repo.get_by_id = AsyncMock(
+        side_effect=[
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="accepted",
+            ),
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="on_the_way",
+            ),
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="pending",
+            ),
+        ]
+    )
+    booking_repo.update_booking_fields = AsyncMock(
+        side_effect=[
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="on_the_way",
+            ),
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="on_going",
+            ),
+            BookingDomain(
+                id=bid,
+                provider_id=pid,
+                customer_id=cid,
+                customer_user_id=cust_uid,
+                provider_user_id=prov_uid,
+                service_name="Electrical Fix",
+                status="rejected",
+            ),
+        ]
+    )
+
+    svc = ProviderBookingsService(booking_repo, MagicMock(), notification_service=notif)
+
+    await svc.transition_status(pid, bid, "on_the_way")
+    await svc.transition_status(pid, bid, "on_going")
+    await svc.transition_status(pid, bid, "rejected", reason="Out of area")
+
+    calls = [c.kwargs for c in notif.notify_user.await_args_list]
+    assert [c["notif_type"] for c in calls] == [
+        "booking_on_the_way",
+        "booking_on_going",
+        "booking_rejected",
+    ]
+    assert all(c["send_sms"] is True for c in calls)
+    assert "Out of area" in calls[2]["body"]
+
+
+@pytest.mark.asyncio
+async def test_notification_repo_get_user_phones_resolves_and_normalizes():
+    from app.persistence.repositories.notification_repo import NotificationRepository
+
+    cid, pid, uid = uuid4(), uuid4(), uuid4()
+
+    cust_res = MagicMock()
+    cust_res.scalars.return_value.all.return_value = ["0911223344", "+251911223344"]
+    prov_res = MagicMock()
+    prov_res.scalars.return_value.all.return_value = ["922334455"]
+    user_res = MagicMock()
+    user_res.scalar_one_or_none.return_value = "0933445566"
+
+    session = MagicMock()
+    session.execute = AsyncMock(side_effect=[cust_res, prov_res])
+    repo = NotificationRepository(session)
+
+    phones = await repo.get_user_phones(customer_id=cid, provider_id=pid)
+    assert phones == ["+251911223344", "+251922334455"]
+
+    # Fallback to User.phone when only user_id is given and profiles have no phone
+    empty_res = MagicMock()
+    empty_res.scalars.return_value.all.return_value = []
+    session2 = MagicMock()
+    session2.execute = AsyncMock(side_effect=[empty_res, empty_res, empty_res, user_res])
+    repo2 = NotificationRepository(session2)
+
+    fallback_phones = await repo2.get_user_phones(user_id=uid)
+    assert fallback_phones == ["+251933445566"]

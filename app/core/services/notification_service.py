@@ -8,6 +8,7 @@ from uuid import UUID
 
 from app.core.notifications.fcm import FCMService, get_fcm_service
 from app.core.realtime.manager import RealtimeManager, get_realtime_manager
+from app.core.sms.provider import SMSProvider, get_sms_provider
 from app.domain.exceptions import EntityNotFoundError
 from app.domain.notification import NotificationDomain
 from app.persistence.repositories.notification_repo import NotificationRepository
@@ -38,10 +39,12 @@ class NotificationService:
         notif_repo: NotificationRepository,
         realtime: RealtimeManager | None = None,
         fcm_service: FCMService | None = None,
+        sms_provider: SMSProvider | None = None,
     ) -> None:
         self.notif_repo = notif_repo
         self.realtime = realtime or get_realtime_manager()
         self.fcm_service = fcm_service or get_fcm_service()
+        self.sms_provider = sms_provider
 
     async def list_notifications(
         self,
@@ -66,6 +69,8 @@ class NotificationService:
         *,
         send_realtime: bool = True,
         send_push: bool = False,
+        send_sms: bool = False,
+        sms_body: str | None = None,
     ) -> NotificationDomain:
         created = await self.notif_repo.create_notification(data)
 
@@ -81,6 +86,9 @@ class NotificationService:
 
         if send_push:
             await self._dispatch_push_for_notification(created)
+
+        if send_sms:
+            await self._dispatch_sms_for_notification(created, sms_body=sms_body)
 
         return created
 
@@ -100,8 +108,10 @@ class NotificationService:
         data: dict[str, Any] | None = None,
         action_url: str | None = None,
         send_push: bool = True,
+        send_sms: bool = False,
+        sms_body: str | None = None,
     ) -> NotificationDomain:
-        """Persist a notification, push via WebSocket, and dispatch FCM via central FCMService."""
+        """Persist a notification, push via WebSocket/FCM, and optionally dispatch SMS."""
         return await self.create_notification(
             {
                 "user_id": user_id,
@@ -119,6 +129,8 @@ class NotificationService:
             },
             send_realtime=True,
             send_push=send_push,
+            send_sms=send_sms,
+            sms_body=sms_body,
         )
 
     async def _dispatch_push_for_notification(self, notif: NotificationDomain) -> None:
@@ -149,6 +161,38 @@ class NotificationService:
             )
         except Exception as exc:
             logger.warning("FCM notification dispatch failed: %s", exc)
+
+    async def _dispatch_sms_for_notification(
+        self,
+        notif: NotificationDomain,
+        *,
+        sms_body: str | None = None,
+    ) -> None:
+        title = (notif.title or "").strip()
+        body = (notif.body or "").strip()
+        message = (sms_body or "").strip()
+        if not message:
+            if title and body:
+                message = f"Zemen Service - {title}: {body}"
+            elif body or title:
+                message = f"Zemen Service - {body or title}"
+            else:
+                return
+
+        try:
+            phones = await self.notif_repo.get_user_phones(
+                user_id=notif.user_id,
+                customer_id=notif.customer_id,
+                provider_id=notif.provider_id,
+                handyman_id=notif.handyman_id,
+            )
+            if not isinstance(phones, (list, tuple, set)) or not phones:
+                return
+            provider = self.sms_provider or get_sms_provider()
+            for phone in phones:
+                await provider.send_sms(phone, message)
+        except Exception as exc:
+            logger.warning("SMS notification dispatch failed: %s", exc)
 
     async def mark_read(self, notification_id: UUID) -> bool:
         marked = await self.notif_repo.mark_as_read(notification_id)

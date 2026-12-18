@@ -9,9 +9,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.notification import NotificationDomain
 from app.persistence.sqlalchemy.models.identity import Customer, Handyman, Provider
 from app.persistence.sqlalchemy.models.social import Notification
+from app.persistence.sqlalchemy.models.users import User
 
 
 class NotificationRepository:
@@ -62,15 +64,14 @@ class NotificationRepository:
                     return uid
         return None
 
-    async def get_user_fcm_tokens(
-        self,
+    @staticmethod
+    def _build_actor_lookups(
         *,
         user_id: UUID | None = None,
         customer_id: UUID | None = None,
         provider_id: UUID | None = None,
         handyman_id: UUID | None = None,
-    ) -> list[str]:
-        tokens: list[str] = []
+    ) -> list[tuple[type[Customer] | type[Provider] | type[Handyman], Any]]:
         lookups: list[tuple[type[Customer] | type[Provider] | type[Handyman], Any]] = []
         if customer_id is not None:
             lookups.append((Customer, Customer.id == customer_id))
@@ -86,6 +87,23 @@ class NotificationRepository:
                     (Handyman, Handyman.user_id == user_id),
                 ]
             )
+        return lookups
+
+    async def get_user_fcm_tokens(
+        self,
+        *,
+        user_id: UUID | None = None,
+        customer_id: UUID | None = None,
+        provider_id: UUID | None = None,
+        handyman_id: UUID | None = None,
+    ) -> list[str]:
+        tokens: list[str] = []
+        lookups = self._build_actor_lookups(
+            user_id=user_id,
+            customer_id=customer_id,
+            provider_id=provider_id,
+            handyman_id=handyman_id,
+        )
         for model, cond in lookups:
             rows = (
                 await self.session.execute(
@@ -97,6 +115,54 @@ class NotificationRepository:
                 if clean and clean not in tokens:
                     tokens.append(clean)
         return tokens
+
+    async def get_user_phones(
+        self,
+        *,
+        user_id: UUID | None = None,
+        customer_id: UUID | None = None,
+        provider_id: UUID | None = None,
+        handyman_id: UUID | None = None,
+    ) -> list[str]:
+        """Resolve normalized phone numbers for the target customer/provider/handyman/user."""
+        phones: list[str] = []
+        phone_cols = {
+            Customer: Customer.phone,
+            Provider: Provider.phone_number,
+            Handyman: Handyman.phone_number,
+        }
+        lookups = self._build_actor_lookups(
+            user_id=user_id,
+            customer_id=customer_id,
+            provider_id=provider_id,
+            handyman_id=handyman_id,
+        )
+        for model, cond in lookups:
+            phone_col = phone_cols[model]
+            rows = (
+                await self.session.execute(select(phone_col).where(cond, phone_col.is_not(None)))
+            ).scalars().all()
+            for raw in rows:
+                if raw and str(raw).strip():
+                    norm = normalize_ethiopian_phone(str(raw))
+                    if norm and norm not in phones:
+                        phones.append(norm)
+
+        if not phones and user_id is not None:
+            user_phone = (
+                await self.session.execute(
+                    select(User.phone).where(
+                        User.id == user_id,
+                        User.deleted_at.is_(None),
+                        User.phone.is_not(None),
+                    )
+                )
+            ).scalar_one_or_none()
+            if user_phone and str(user_phone).strip():
+                norm = normalize_ethiopian_phone(str(user_phone))
+                if norm and norm not in phones:
+                    phones.append(norm)
+        return phones
 
     async def create_notification(self, data: dict[str, Any]) -> NotificationDomain:
         now = datetime.now(timezone.utc)

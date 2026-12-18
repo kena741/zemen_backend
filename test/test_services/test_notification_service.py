@@ -152,3 +152,71 @@ async def test_send_push_notification_no_token(notif_service):
         body="Body",
     )
     assert res is False
+
+
+@pytest.mark.asyncio
+async def test_notify_user_dispatches_sms_when_enabled_and_swallows_errors(
+    mock_notif_repo, mock_realtime, mock_fcm
+):
+    sms_provider = SimpleNamespace(send_sms=AsyncMock(return_value=True))
+    svc = NotificationService(
+        mock_notif_repo,
+        realtime=mock_realtime,
+        fcm_service=mock_fcm,
+        sms_provider=sms_provider,
+    )
+    cid = uuid4()
+    bid = uuid4()
+    mock_notif_repo.get_user_fcm_tokens.return_value = []
+    mock_notif_repo.get_user_phones.return_value = ["+251911223344"]
+    mock_notif_repo.create_notification.return_value = NotificationDomain(
+        id=uuid4(),
+        customer_id=cid,
+        booking_id=bid,
+        title="Provider On The Way",
+        body="Your provider is on the way for Plumbing.",
+        type="booking_on_the_way",
+        is_read=False,
+        recipient_role="customer",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    # send_sms=False does not dispatch SMS
+    await svc.notify_user(
+        customer_id=cid,
+        booking_id=bid,
+        recipient_role="customer",
+        notif_type="booking_on_the_way",
+        title="Provider On The Way",
+        body="Your provider is on the way for Plumbing.",
+        send_sms=False,
+    )
+    sms_provider.send_sms.assert_not_awaited()
+
+    # send_sms=True dispatches SMS
+    await svc.notify_user(
+        customer_id=cid,
+        booking_id=bid,
+        recipient_role="customer",
+        notif_type="booking_on_the_way",
+        title="Provider On The Way",
+        body="Your provider is on the way for Plumbing.",
+        send_sms=True,
+    )
+    sms_provider.send_sms.assert_awaited_once_with(
+        "+251911223344",
+        "Zemen Service - Provider On The Way: Your provider is on the way for Plumbing.",
+    )
+
+    # SMS failure must not raise
+    sms_provider.send_sms.side_effect = RuntimeError("gateway down")
+    res = await svc.notify_user(
+        customer_id=cid,
+        booking_id=bid,
+        recipient_role="customer",
+        notif_type="booking_on_the_way",
+        title="Provider On The Way",
+        body="Your provider is on the way for Plumbing.",
+        send_sms=True,
+    )
+    assert res.type == "booking_on_the_way"

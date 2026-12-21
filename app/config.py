@@ -152,7 +152,7 @@ class Settings(BaseSettings):
     GCS_PROJECT_ID: str | None = None
     GCS_CREDENTIALS_JSON: str | None = None
     GCS_CREDENTIALS_FILE: str | None = None
-    GCS_DEFAULT_BUCKET: str = "betegnabucket"
+    GCS_DEFAULT_BUCKET: str = "zemen_services"
     GCS_ADMIN_DOCS_BUCKET: str = "admin-documents"
     GCS_FEEDBACK_BUCKET: str = "feedback"
     GCS_PUBLIC_URL_BASE: str = "https://storage.googleapis.com"

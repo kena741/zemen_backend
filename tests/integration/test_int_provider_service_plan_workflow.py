@@ -88,8 +88,8 @@ async def test_provider_plan_and_service_quota_lifecycle(
 
     monkeypatch.setattr(chapa_client, "verify_tx_ref", mock_verify_tx)
 
-    # 1. Provider signs in with NO PLAN (service_tier_max = 0)
-    prov, user_id, _, token = await seed_provider(service_tier_max=0)
+    # 1. Provider signs in with NO PLAN (service_tier_max = 0, activation_paid = False)
+    prov, user_id, _, token = await seed_provider(service_tier_max=0, activation_paid=False)
     provider_id = prov.id
     client.headers.update(_auth_headers(token))
 
@@ -148,7 +148,21 @@ async def test_provider_plan_and_service_quota_lifecycle(
     verify_data = verify_res.json()
     assert verify_data["status"] == "success"
     assert verify_data["service_tier_max"] == plan_limit
+    assert verify_data["activation_paid"] is True
     assert verify_data["tx_ref"] == backend_tx_ref
+
+    db_session.expire(prov)
+    await db_session.refresh(prov)
+    assert prov.activation_paid is True
+    assert prov.activation_paid_at is not None
+    assert prov.service_tier_max == plan_limit
+    assert prov.service_tier_paid_at is not None
+    assert prov.service_tier_tx_ref == backend_tx_ref
+
+    me_res = await client.get("/api/v1/providers/me")
+    assert me_res.status_code == 200
+    assert me_res.json()["activationPaid"] is True
+    assert me_res.json()["serviceTierMax"] == plan_limit
 
     # 6. Create Service 1 within quota (1 / plan_limit) -> SUCCESS (201)
     service_payload_1 = {**service_payload, "serviceName": "Pipe Leak Repair"}

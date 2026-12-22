@@ -431,6 +431,8 @@ class ChapaPaymentService:
                 "service_tier_max": target_tier,
                 "service_tier_paid_at": now,
                 "service_tier_tx_ref": tx_clean,
+                "activation_paid": True,
+                "activation_paid_at": provider.activation_paid_at or now,
             },
         )
 
@@ -464,6 +466,7 @@ class ChapaPaymentService:
             "status": "success",
             "message": f"Service tier upgraded to {target_tier}.",
             "service_tier_max": target_tier,
+            "activation_paid": True,
             "provider_id": str(provider_id),
             "tx_ref": tx_clean,
         }

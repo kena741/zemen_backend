@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -98,6 +99,54 @@ class CustomerJobsService:
         if not closed:
             raise JobRequestNotFoundError(job_id)
         return closed
+
+    async def accept_bid(
+        self,
+        job_id: str,
+        customer_id: UUID,
+        provider_id: UUID,
+        bid_price: str,
+    ) -> JobRequestDomain:
+        existing = await self._require_owned_job(job_id, customer_id)
+        if existing.accepted is True or existing.status == "rejected":
+            raise JobRequestStateError("Cannot accept a bid on a closed job request.")
+
+        try:
+            requested_price = Decimal(bid_price)
+        except InvalidOperation as exc:
+            raise JobRequestValidationError("Bid price must be a valid number.") from exc
+
+        provider_id_text = str(provider_id)
+        matched = False
+        for bid in existing.bid_list or []:
+            if not isinstance(bid, dict):
+                continue
+            bid_provider = str(bid.get("providerId") or bid.get("provider_id") or "")
+            raw_price = bid.get("bidPrice") or bid.get("bid_price") or bid.get("price")
+            if bid_provider != provider_id_text or raw_price is None:
+                continue
+            try:
+                matched = Decimal(str(raw_price)) == requested_price
+            except InvalidOperation:
+                matched = False
+            if matched:
+                break
+
+        if not matched:
+            raise JobRequestValidationError("The selected bid no longer exists.")
+
+        updated = await self.job_repo.update_job_fields(
+            job_id,
+            {
+                "accepted": True,
+                "status": "accepted",
+                "provider_id": provider_id,
+                "bid_price": bid_price,
+            },
+        )
+        if not updated:
+            raise JobRequestNotFoundError(job_id)
+        return updated
 
     async def mark_as_paid(self, job_id: str, customer_id: UUID) -> bool:
         await self._require_owned_job(job_id, customer_id)

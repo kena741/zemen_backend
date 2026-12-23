@@ -115,6 +115,56 @@ async def test_customer_delete_job_success_and_errors(customer_jobs_service, moc
         await customer_jobs_service.delete_job(job_id, cust_id)
 
 
+@pytest.mark.asyncio
+async def test_customer_accept_bid_success_and_guards(customer_jobs_service, mock_job_repo):
+    job_id = str(uuid4())
+    cust_id = uuid4()
+    prov_id = uuid4()
+    mock_job_repo.get_by_id.return_value = JobRequestDomain(
+        id=job_id,
+        customer_id=cust_id,
+        status="accepted",
+        accepted=False,
+        bid_list=[{"providerId": str(prov_id), "bidPrice": "1500"}],
+    )
+    mock_job_repo.update_job_fields.return_value = JobRequestDomain(
+        id=job_id,
+        customer_id=cust_id,
+        provider_id=prov_id,
+        status="accepted",
+        accepted=True,
+        bid_price="1500",
+    )
+
+    accepted = await customer_jobs_service.accept_bid(
+        job_id,
+        cust_id,
+        prov_id,
+        "1500",
+    )
+    assert accepted.accepted is True
+    assert accepted.provider_id == prov_id
+    mock_job_repo.update_job_fields.assert_awaited_once_with(
+        job_id,
+        {
+            "accepted": True,
+            "status": "accepted",
+            "provider_id": prov_id,
+            "bid_price": "1500",
+        },
+    )
+
+    mock_job_repo.get_by_id.return_value = JobRequestDomain(
+        id=job_id,
+        customer_id=cust_id,
+        status="accepted",
+        accepted=False,
+        bid_list=[{"providerId": str(uuid4()), "bidPrice": "1500"}],
+    )
+    with pytest.raises(JobRequestValidationError):
+        await customer_jobs_service.accept_bid(job_id, cust_id, prov_id, "1500")
+
+
 # ======================== ProviderJobsService ========================
 
 

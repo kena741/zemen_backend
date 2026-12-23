@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.v1.routers.customer.deps import get_customer_jobs_service
 from app.api.v1.schemas.common import Page, PageMeta
 from app.api.v1.schemas.customer.jobs import (
+    CustomerJobAcceptBid,
     CustomerJobCreate,
     CustomerJobPatch,
     JobRequestOut,
@@ -110,6 +111,28 @@ async def close_my_job(
     assert ctx.customer_id is not None
     closed = await service.close_job(job_id=job_id, customer_id=ctx.customer_id)
     return JobRequestOut.model_validate(closed)
+
+
+@router.post(
+    "/me/jobs/{job_id}/accept-bid",
+    response_model=JobRequestOut,
+    operation_id="customers_accept_job_bid",
+    summary="Accept a provider bid on a customer-owned job request",
+)
+async def accept_my_job_bid(
+    job_id: str,
+    body: CustomerJobAcceptBid,
+    ctx: RequireCustomer,
+    service: Annotated[CustomerJobsService, Depends(get_customer_jobs_service)],
+) -> JobRequestOut:
+    assert ctx.customer_id is not None
+    accepted = await service.accept_bid(
+        job_id=job_id,
+        customer_id=ctx.customer_id,
+        provider_id=body.provider_id,
+        bid_price=body.bid_price,
+    )
+    return JobRequestOut.model_validate(accepted)
 
 
 @router.post(

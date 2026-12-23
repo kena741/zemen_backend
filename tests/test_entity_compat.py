@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy import inspect as sa_inspect, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID, asyncpg
 from sqlalchemy import Uuid as SAUuid
 
@@ -22,6 +22,40 @@ INTENTIONALLY_UNMAPPED = {
     ("provider", "password"),
     ("provider", "admin_note"),
     ("handyman", "password"),
+}
+
+# Tables verified directly against the live Alembic-migrated PostgreSQL schema.
+ALEMBIC_VERIFIED_TABLES = {
+    "service",
+    "service_likes",
+    "booked_service",
+    "users",
+    "document_deliveries",
+    "provider_document_requests",
+}
+
+ALEMBIC_LEGACY_UNMAPPED = {
+    # Created in 0003_catalog.py before feature request workflow was simplified.
+    ("service", "feature_approved_at"),
+    ("service", "feature_rejection_reason"),
+}
+
+_BUILTIN_UDTS = {
+    "uuid": "uuid",
+    "text": "text",
+    "bool": "bool",
+    "numeric": "numeric",
+    "timestamptz": "timestamptz",
+    "timestamp": "timestamp",
+    "date": "date",
+    "jsonb": "jsonb",
+    "int8": "int8",
+    "int4": "int4",
+    "int2": "smallinteger",
+    "float8": "float8",
+    "_text": "array_text",
+    "_jsonb": "array_jsonb",
+    "_uuid": "array_uuid",
 }
 
 
@@ -54,26 +88,7 @@ def _kind(col) -> str:
 
 
 def _live_kind(udt: str) -> str:
-    return {
-        "uuid": "uuid",
-        "text": "text",
-        "bool": "bool",
-        "numeric": "numeric",
-        "timestamptz": "timestamptz",
-        "timestamp": "timestamp",
-        "jsonb": "jsonb",
-        "int8": "int8",
-        "int4": "int4",
-        "float8": "float8",
-        "_text": "array_text",
-        "_jsonb": "array_jsonb",
-        "_uuid": "array_uuid",
-        "status": "enum:status",
-        "payment_status_enum": "enum:payment_status_enum",
-        "feature_request_status_enum": "enum:feature_request_status_enum",
-        "provider_type": "enum:provider_type",
-        "company_verification_status": "enum:company_verification_status",
-    }.get(udt, udt)
+    return _BUILTIN_UDTS.get(udt, f"enum:{udt}")
 
 
 def _live() -> dict[str, dict[str, dict]]:
@@ -97,8 +112,9 @@ def test_mapped_columns_match_live_betegna_types():
             want = _live_kind(live_cols[col.name]["udt"])
             if got != want:
                 mismatches.append(f"{table}.{col.name}: model={got} live={want}")
-    assert extras == []
-    assert mismatches == []
+    assert extras == [] and mismatches == [], (
+        f"Schema drift detected: extras={extras}, mismatches={mismatches}"
+    )
 
 
 def test_only_intentional_live_columns_are_unmapped():
@@ -114,6 +130,58 @@ def test_only_intentional_live_columns_are_unmapped():
                 continue
             leftover.append(f"{table}.{col}")
     assert leftover == []
+
+
+async def test_normalized_tables_match_alembic_schema(test_engine):
+    """Verify normalized and recently added tables directly against Alembic-migrated PostgreSQL."""
+    async with test_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT table_name, column_name, udt_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = ANY(:tables)
+                    """
+                ),
+                {"tables": sorted(ALEMBIC_VERIFIED_TABLES)},
+            )
+        ).fetchall()
+
+    live: dict[str, dict[str, str]] = {}
+    for table_name, col_name, udt_name in rows:
+        live.setdefault(table_name, {})[col_name] = udt_name
+
+    missing_tables = sorted(ALEMBIC_VERIFIED_TABLES - set(live))
+    assert missing_tables == []
+
+    extras: list[str] = []
+    mismatches: list[str] = []
+    leftover: list[str] = []
+
+    for mapper in Base.registry.mappers:
+        table = mapper.local_table.name
+        if table not in ALEMBIC_VERIFIED_TABLES:
+            continue
+        live_cols = live[table]
+        mapped_cols = list(sa_inspect(mapper.class_).columns)
+        for col in mapped_cols:
+            if col.name not in live_cols:
+                extras.append(f"{table}.{col.name}")
+                continue
+            got = _kind(col)
+            want = _live_kind(live_cols[col.name])
+            if got != want:
+                mismatches.append(f"{table}.{col.name}: model={got} live={want}")
+        mapped_names = {c.name for c in mapped_cols}
+        for col_name in live_cols:
+            if col_name not in mapped_names and (table, col_name) not in ALEMBIC_LEGACY_UNMAPPED:
+                leftover.append(f"{table}.{col_name}")
+
+    assert extras == [] and mismatches == [] and leftover == [], (
+        f"Alembic schema drift: extras={extras}, mismatches={mismatches}, leftover={leftover}"
+    )
 
 
 def test_select_compiles_for_every_mapped_table():

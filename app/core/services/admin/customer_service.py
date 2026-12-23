@@ -58,6 +58,20 @@ def _generate_temp_password(length: int = 10) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _login_sms_message(first_name: str, temp_pwd: str) -> str:
+    return (
+        f"ሰላም {first_name}! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
+        f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፦ {temp_pwd}"
+    )
+
+
+async def _send_login_sms(recipient: str, message: str) -> dict[str, Any]:
+    sent = await get_sms_provider().send_sms(recipient, message)
+    if sent:
+        return {"sent": True, "recipient": recipient}
+    return {"sent": False, "error": "SMS send failed", "recipient": recipient}
+
+
 class CustomerAdminService:
     def __init__(
         self,
@@ -127,6 +141,8 @@ class CustomerAdminService:
             updated_at=now,
         )
         self.customer_repo.session.add(user_entity)
+        # autoflush is off: persist the user first so customer.user_id FK resolves.
+        await self.customer_repo.session.flush()
 
         base_name = f"{first_name} {last_name}".strip()
         slug = _generate_slug(base_name)
@@ -163,11 +179,8 @@ class CustomerAdminService:
             ctx=ctx,
         )
 
-        sms_result = {
-            "sent": False,
-            "recipient": clean_phone,
-            "error": "SMS gateway credentials not configured",
-        }
+        recipient = normalize_ethiopian_phone(clean_phone)
+        sms_result = await _send_login_sms(recipient, _login_sms_message(first_name, temp_pwd))
 
         return domain, temp_pwd, sms_result
 
@@ -548,6 +561,8 @@ class CustomerAdminService:
                 updated_at=now,
             )
         )
+        # autoflush is off: persist the user first so customer.user_id FK resolves.
+        await self.customer_repo.session.flush()
 
         updated = await self.customer_repo.update_customer(
             customer_id,
@@ -562,16 +577,8 @@ class CustomerAdminService:
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
 
-        sms_message = (
-            f"ሰላም {first_name}! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
-            f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፡ {temp_pwd}"
-        )
-        sent = await get_sms_provider().send_sms(recipient, sms_message)
-        sms_result = (
-            {"sent": True, "recipient": recipient}
-            if sent
-            else {"sent": False, "error": "SMS send failed", "recipient": recipient}
-        )
+        sms_result = await _send_login_sms(recipient, _login_sms_message(first_name, temp_pwd))
+        sent = sms_result["sent"]
 
         await self.audit_service.log_action(
             action="customers.register",

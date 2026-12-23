@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.api.v1.routers.catalog import get_catalog_discovery_service
-from app.api.v1.routers.providers import get_provider_service_management
+from app.api.v1.routers.provider.deps import get_provider_service_management
 from app.core.security.deps import AuthContext
 from app.domain.catalog import CategoryDomain, ServiceDomain, SubCategoryDomain
 from app.domain.content import BannerDomain

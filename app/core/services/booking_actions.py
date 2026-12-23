@@ -135,7 +135,7 @@ async def cancel_booking(
     booking = await booking_service.get_booking(db, booking_id)
     if booking is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    owns = booking.customer_id == customer_id or booking.customer_user_id == user_id
+    owns = booking.customer_id == customer_id
     if not owns:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     current = (booking.status or "pending").lower()

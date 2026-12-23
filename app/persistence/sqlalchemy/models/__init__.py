@@ -17,6 +17,7 @@ from app.persistence.sqlalchemy.models.catalog import (
     CustomerServiceDetail,
     CustomersService,
     Service,
+    ServiceLike,
     SubCategory,
 )
 from app.persistence.sqlalchemy.models.config import (
@@ -121,6 +122,7 @@ __all__ = [
     "ProviderPaymentMethod",
     "ReviewCustomer",
     "Service",
+    "ServiceLike",
     "ServiceOffer",
     "ServiceTierPayment",
     "SubCategory",

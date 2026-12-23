@@ -107,12 +107,13 @@ class CatalogDiscoveryService:
         near: list[tuple[float, ServiceDomain]] = []
         for s in all_candidates:
             s_lat, s_lng = None, None
-            if isinstance(s.position, dict):
-                s_lat = s.position.get("lat") or s.position.get("latitude")
-                s_lng = s.position.get("lng") or s.position.get("longitude")
-            elif isinstance(s.location, dict):
-                s_lat = s.location.get("lat") or s.location.get("latitude")
-                s_lng = s.location.get("lng") or s.location.get("longitude")
+            if isinstance(s.location, dict):
+                s_lat = s.location.get("latitude") or s.location.get("lat")
+                s_lng = s.location.get("longitude") or s.location.get("lng")
+                if (s_lat is None or s_lng is None) and isinstance(s.location.get("geopoint"), dict):
+                    gp = s.location["geopoint"]
+                    s_lat = gp.get("latitude") or gp.get("lat")
+                    s_lng = gp.get("longitude") or gp.get("lng")
 
             if s_lat is not None and s_lng is not None:
                 try:

@@ -5,10 +5,9 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.schemas.catalog import ServiceCreate, ServiceOut, ServicePatch
 from app.api.v1.schemas.handyman import HandymanCreate, HandymanOut, HandymanPatch
 from app.api.v1.schemas.provider import (
     PaymentMethodOut,
@@ -18,10 +17,7 @@ from app.core.security.deps import RequireProvider
 from app.core.services import provider_payment_methods
 from app.core.services.handyman_service import HandymanService
 from app.core.services.provider_payment_methods import PaymentMethodConflict
-from app.core.services.provider_service_mgmt import ProviderServiceManagementService
 from app.persistence.repositories.handyman_repo import HandymanRepository
-from app.persistence.repositories.provider_repo import ProviderRepository
-from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.sqlalchemy.deps import get_db
 
 router = APIRouter(prefix="/providers", tags=["Providers"])
@@ -31,15 +27,6 @@ def get_handyman_service(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> HandymanService:
     return HandymanService(HandymanRepository(db))
-
-
-def get_provider_service_management(
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> ProviderServiceManagementService:
-    return ProviderServiceManagementService(
-        service_repo=ServiceRepository(db),
-        provider_repo=ProviderRepository(db),
-    )
 
 
 # ======================== Handyman Personnel Endpoints ========================
@@ -188,91 +175,3 @@ async def providers_delete_payment_method(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment method not found")
     await provider_payment_methods.delete_owned(db, row)
 
-
-# ======================== Provider Service Management Endpoints ========================
-
-
-@router.get(
-    "/me/services",
-    response_model=list[ServiceOut],
-    summary="List services owned by the authenticated provider",
-)
-async def list_my_services(
-    ctx: RequireProvider,
-    service: Annotated[ProviderServiceManagementService, Depends(get_provider_service_management)],
-    include_archived: bool = Query(False, alias="includeArchived"),
-) -> list[ServiceOut]:
-    assert ctx.provider_id is not None
-    rows = await service.list_provider_services(
-        provider_id=ctx.provider_id,
-        include_archived=include_archived,
-    )
-    return [ServiceOut.model_validate(r) for r in rows]
-
-
-@router.post(
-    "/me/services",
-    response_model=ServiceOut,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a new service offering for the authenticated provider",
-)
-async def create_my_service(
-    body: ServiceCreate,
-    ctx: RequireProvider,
-    service: Annotated[ProviderServiceManagementService, Depends(get_provider_service_management)],
-) -> ServiceOut:
-    assert ctx.provider_id is not None
-    created = await service.create_service(
-        provider_id=ctx.provider_id,
-        data=body.model_dump(exclude_unset=True),
-    )
-    return ServiceOut.model_validate(created)
-
-
-@router.get(
-    "/me/services/{service_id}",
-    response_model=ServiceOut,
-    summary="Get single service owned by the authenticated provider",
-)
-async def get_my_service(
-    service_id: UUID,
-    ctx: RequireProvider,
-    service: Annotated[ProviderServiceManagementService, Depends(get_provider_service_management)],
-) -> ServiceOut:
-    assert ctx.provider_id is not None
-    item = await service.get_service(provider_id=ctx.provider_id, service_id=service_id)
-    return ServiceOut.model_validate(item)
-
-
-@router.patch(
-    "/me/services/{service_id}",
-    response_model=ServiceOut,
-    summary="Update single service owned by the authenticated provider",
-)
-async def update_my_service(
-    service_id: UUID,
-    body: ServicePatch,
-    ctx: RequireProvider,
-    service: Annotated[ProviderServiceManagementService, Depends(get_provider_service_management)],
-) -> ServiceOut:
-    assert ctx.provider_id is not None
-    updated = await service.update_service(
-        provider_id=ctx.provider_id,
-        service_id=service_id,
-        patch=body.model_dump(exclude_unset=True),
-    )
-    return ServiceOut.model_validate(updated)
-
-
-@router.delete(
-    "/me/services/{service_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete service owned by provider",
-)
-async def delete_my_service(
-    service_id: UUID,
-    ctx: RequireProvider,
-    service: Annotated[ProviderServiceManagementService, Depends(get_provider_service_management)],
-) -> None:
-    assert ctx.provider_id is not None
-    await service.delete_service(provider_id=ctx.provider_id, service_id=service_id)

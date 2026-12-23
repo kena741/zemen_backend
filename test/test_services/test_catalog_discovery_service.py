@@ -142,14 +142,14 @@ async def test_list_nearest_services(discovery_service, mock_service_repo):
         provider_id=uuid4(),
         service_name="Nearby Plumber",
         price=100.0,
-        position={"lat": 9.0300, "lng": 38.7500},
+        location={"latitude": 9.0300, "longitude": 38.7500},
     )
     s2 = ServiceDomain(
         id=uuid4(),
         provider_id=uuid4(),
         service_name="Far Plumber",
         price=100.0,
-        position={"lat": 9.9000, "lng": 39.5000},
+        location={"latitude": 9.9000, "longitude": 39.5000},
     )
     mock_service_repo.list_public_services.return_value = [s2, s1]
 

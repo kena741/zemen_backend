@@ -52,15 +52,9 @@ async def create_customer_booking(
     existing = await db.get(BookedService, booking_id)
     if existing is not None:
         # Idempotent create: same customer may retry with client-generated UUID.
-        if existing.customer_id != customer.id and existing.customer_user_id != auth_user_id:
+        if existing.customer_id != customer.id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Booking id already exists")
         return existing
-
-    first_name = data.get("first_name") or customer.first_name
-    last_name = data.get("last_name") or customer.last_name
-    phone = data.get("phone_number") or customer.phone
-    email = data.get("email") if data.get("email") is not None else customer.email
-    country_code = data.get("country_code") or customer.country_code
 
     quantity = int(data.get("quantity") or 1)
     if quantity < 1:
@@ -89,14 +83,7 @@ async def create_customer_booking(
         provider_id=provider_id,
         customer_id=customer.id,
         service_id=service_id,
-        provider_user_id=provider.user_id,
-        customer_user_id=auth_user_id,
         service_name=service_name,
-        first_name=first_name,
-        last_name=last_name,
-        email=email,
-        phone_number=phone,
-        country_code=country_code,
         price=price,
         discount=data.get("discount"),
         total_amount=total_amount if total_amount is not None else sub_total,

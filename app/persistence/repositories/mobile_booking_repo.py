@@ -27,10 +27,14 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         customer_name: str | None = None,
         provider_name: str | None = None,
         handyman_name: str | None = None,
+        customer: Customer | None = None,
+        provider: Provider | None = None,
     ) -> BookingDomain:
+        first_name = customer.first_name if customer else ""
+        last_name = customer.last_name if customer else ""
         cust_name = (
             customer_name
-            or f"{entity.first_name} {entity.last_name}".strip()
+            or f"{first_name} {last_name}".strip()
             or "Customer"
         )
         return BookingDomain(
@@ -39,14 +43,14 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             customer_id=entity.customer_id,
             service_id=entity.service_id,
             handyman_id=entity.handyman_id,
-            payment_id=entity.payment_id,
-            provider_user_id=entity.provider_user_id,
-            customer_user_id=entity.customer_user_id,
+            payment_id=None,
+            provider_user_id=provider.user_id if provider else None,
+            customer_user_id=customer.user_id if customer else None,
             service_name=entity.service_name,
-            first_name=entity.first_name,
-            last_name=entity.last_name,
-            email=entity.email,
-            phone_number=entity.phone_number,
+            first_name=first_name,
+            last_name=last_name,
+            email=customer.email if customer else None,
+            phone_number=customer.phone if customer else "",
             price=float(entity.price) if entity.price is not None else None,
             discount=entity.discount,
             total_amount=float(entity.total_amount) if entity.total_amount is not None else None,
@@ -59,7 +63,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             payment_type=entity.payment_type,
             status=entity.status,
             reason=entity.reason,
-            country_code=entity.country_code,
+            country_code=customer.country_code if customer else None,
             is_archived=entity.is_archived,
             pre_payment_extra_charge_payment=entity.pre_payment_extra_charge_payment,
             post_job_payment=entity.post_job_payment,
@@ -93,8 +97,8 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         stmt = (
             select(
                 BookedService,
-                func.concat(Customer.first_name, " ", Customer.last_name).label("cust_name"),
-                func.concat(Provider.first_name, " ", Provider.last_name).label("prov_name"),
+                Customer,
+                Provider,
                 func.concat(Handyman.first_name, " ", Handyman.last_name).label("hm_name"),
             )
             .outerjoin(Customer, BookedService.customer_id == Customer.id)
@@ -106,12 +110,20 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         row = res.first()
         if not row:
             return None
-        entity, cust_name, prov_name, hm_name = row
+        entity, customer, provider, hm_name = row
+        cust_name = f"{customer.first_name} {customer.last_name}".strip() if customer else None
+        prov_name = (
+            f"{provider.first_name or ''} {provider.last_name or ''}".strip() or provider.user_name
+            if provider
+            else None
+        )
         return self.to_domain(
             entity,
-            customer_name=cust_name.strip() if cust_name else None,
-            provider_name=prov_name.strip() if prov_name else None,
+            customer_name=cust_name,
+            provider_name=prov_name,
             handyman_name=hm_name.strip() if hm_name else None,
+            customer=customer,
+            provider=provider,
         )
 
     async def upsert_booking(self, payload: dict[str, Any]) -> BookingDomain:
@@ -152,14 +164,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                 customer_id=_to_uuid(payload.get("customer_id")),
                 service_id=_to_uuid(payload.get("service_id")),
                 handyman_id=_to_uuid(payload.get("handyman_id")),
-                payment_id=_to_uuid(payload.get("payment_id")),
-                provider_user_id=_to_uuid(payload.get("provider_user_id")),
-                customer_user_id=_to_uuid(payload.get("customer_user_id")),
                 service_name=payload.get("service_name"),
-                first_name=payload.get("first_name", "Customer"),
-                last_name=payload.get("last_name", ""),
-                email=payload.get("email"),
-                phone_number=payload.get("phone_number", ""),
                 price=_to_decimal(payload.get("price")),
                 discount=str(payload.get("discount")) if payload.get("discount") is not None else None,
                 total_amount=_to_decimal(payload.get("total_amount")),
@@ -180,7 +185,6 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                 payment_status=payload.get("payment_status", "pending_payment"),
                 status=payload.get("status", "pending"),
                 reason=payload.get("reason"),
-                country_code=payload.get("country_code"),
                 is_archived=bool(payload.get("is_archived", False)),
                 current_period_start=_to_dt(payload.get("current_period_start")),
                 current_period_end=_to_dt(payload.get("current_period_end")),
@@ -214,8 +218,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                         setattr(entity, key, val)
 
         await self.session.commit()
-        await self.session.refresh(entity)
-        return self.to_domain(entity)
+        return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def list_for_customer(
         self,
@@ -225,7 +228,12 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         limit: int = 50,
         offset: int = 0,
     ) -> list[BookingDomain]:
-        stmt = select(BookedService).where(BookedService.customer_id == customer_id)
+        stmt = (
+            select(BookedService, Customer, Provider)
+            .outerjoin(Customer, BookedService.customer_id == Customer.id)
+            .outerjoin(Provider, BookedService.provider_id == Provider.id)
+            .where(BookedService.customer_id == customer_id)
+        )
         if not include_archived:
             stmt = stmt.where(BookedService.is_archived.is_(False))
         if status:
@@ -233,7 +241,10 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
 
         stmt = stmt.order_by(BookedService.created_at.desc()).limit(limit).offset(offset)
         res = await self.session.execute(stmt)
-        return [self.to_domain(e) for e in res.scalars().all()]
+        return [
+            self.to_domain(e, customer=c, provider=p)
+            for e, c, p in res.all()
+        ]
 
     async def list_for_provider(
         self,
@@ -245,7 +256,12 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         limit: int = 50,
         offset: int = 0,
     ) -> list[BookingDomain]:
-        stmt = select(BookedService).where(BookedService.provider_id == provider_id)
+        stmt = (
+            select(BookedService, Customer, Provider)
+            .outerjoin(Customer, BookedService.customer_id == Customer.id)
+            .outerjoin(Provider, BookedService.provider_id == Provider.id)
+            .where(BookedService.provider_id == provider_id)
+        )
         if not include_archived:
             stmt = stmt.where(BookedService.is_archived.is_(False))
 
@@ -259,7 +275,10 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
 
         stmt = stmt.order_by(BookedService.booking_date.asc(), BookedService.created_at.desc()).limit(limit).offset(offset)
         res = await self.session.execute(stmt)
-        return [self.to_domain(e) for e in res.scalars().all()]
+        return [
+            self.to_domain(e, customer=c, provider=p)
+            for e, c, p in res.all()
+        ]
 
     async def delete_unpaid_pending(self, booking_id: UUID, customer_id: UUID) -> bool:
         stmt = (
@@ -287,8 +306,7 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
                 setattr(entity, k, v)
 
         await self.session.commit()
-        await self.session.refresh(entity)
-        return self.to_domain(entity)
+        return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def get_monthly_earnings(
         self, provider_id: UUID, year: int | None = None

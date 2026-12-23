@@ -1,11 +1,55 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
 from app.api.v1.schemas.common import APIModel
+from app.domain.catalog import PricingType, ServiceLocationMode, ServiceType
+
+
+class GeoPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class ServiceLocation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    geohash: str | None = None
+    geopoint: GeoPoint | None = None
+
+    @model_validator(mode="after")
+    def _sync_coords(self) -> "ServiceLocation":
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("latitude and longitude must both be provided together")
+        if self.latitude is None and self.geopoint is not None:
+            self.latitude = self.geopoint.latitude
+            self.longitude = self.geopoint.longitude
+        if self.geopoint is None and self.latitude is not None and self.longitude is not None:
+            self.geopoint = GeoPoint(latitude=self.latitude, longitude=self.longitude)
+        return self
+
+
+class ServiceImageItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1)
+    sort_order: int = 0
+    is_primary: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_str(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return {"url": value}
+        return value
 
 
 class DocumentOut(MobileApiSchema):
@@ -48,27 +92,29 @@ class ServiceOut(MobileApiSchema):
     category_name: str | None = Field(default=None, serialization_alias="categoryName")
     sub_category_name: str | None = Field(default=None, serialization_alias="subCategoryName")
     provider_name: str | None = Field(default=None, serialization_alias="providerName")
-    type: str = "fixed"
+    type: ServiceType = ServiceType.FIXED
+    service_location_mode: ServiceLocationMode = Field(
+        default=ServiceLocationMode.ONSITE, serialization_alias="serviceLocationMode"
+    )
     price: float | Decimal
-    discount: str | None = None
+    discount: float | Decimal | None = None
     feature: bool = False
     status: bool = True
     active: bool | None = True
     slug: str | None = None
-    service_image: list[str] = Field(default_factory=list, serialization_alias="serviceImage")
+    service_image: list[ServiceImageItem] = Field(default_factory=list, serialization_alias="serviceImage")
     review_count: int | None = Field(default=0, serialization_alias="reviewCount")
     review_sum: float | Decimal | None = Field(default=0.0, serialization_alias="reviewSum")
     approved: bool = True
     allows_custom_offer: bool = False
-    pricing_type: str = "fixed"
+    pricing_type: PricingType = PricingType.ONE_TIME
     billing_interval: str | None = None
     billing_interval_count: int | None = None
     pre_payment: bool = Field(default=False, serialization_alias="prePayment")
     pre_payment_percent: float | Decimal | None = Field(default=None, serialization_alias="prePaymentPercent")
     created_at: datetime | None = Field(default=None, serialization_alias="createdAt")
     liked_user: list[str] = Field(default_factory=list, serialization_alias="likedUser")
-    position: dict | None = None
-    location: dict | None = None
+    location: ServiceLocation | None = None
     duration: str | None = None
     address: str | None = None
 
@@ -86,16 +132,18 @@ class ServiceCreate(MobileApiSchema):
     category_name: str | None = Field(default=None, alias="categoryName")
     sub_category_id: UUID = Field(alias="subCategoryId")
     sub_category_name: str | None = Field(default=None, alias="subCategoryName")
-    type: str = "fixed"
-    service_location_mode: str = Field(default="on_site", alias="serviceLocationMode")
+    type: ServiceType = ServiceType.FIXED
+    pricing_type: PricingType = Field(default=PricingType.ONE_TIME, alias="pricingType")
+    service_location_mode: ServiceLocationMode = Field(
+        default=ServiceLocationMode.ONSITE, alias="serviceLocationMode"
+    )
     price: float | Decimal
-    discount: str | None = None
+    discount: float | Decimal | None = Field(default=None, ge=0)
     pre_payment: bool = Field(default=False, alias="prePayment")
     pre_payment_percent: float | Decimal | None = Field(default=None, alias="prePaymentPercent")
-    service_image: list[str] = Field(default_factory=list, alias="serviceImage")
+    service_image: list[ServiceImageItem] = Field(default_factory=list, alias="serviceImage")
     duration: str | None = None
-    position: dict | None = None
-    location: dict | None = None
+    location: ServiceLocation | None = None
     allows_custom_offer: bool = Field(default=False, alias="allowsCustomOffer")
     billing_interval: str | None = Field(default=None, alias="billingInterval")
     billing_interval_count: int | None = Field(default=None, alias="billingIntervalCount")
@@ -109,16 +157,16 @@ class ServicePatch(MobileApiSchema):
     category_name: str | None = Field(default=None, alias="categoryName")
     sub_category_id: UUID | None = Field(default=None, alias="subCategoryId")
     sub_category_name: str | None = Field(default=None, alias="subCategoryName")
-    type: str | None = None
-    service_location_mode: str | None = Field(default=None, alias="serviceLocationMode")
+    type: ServiceType | None = None
+    pricing_type: PricingType | None = Field(default=None, alias="pricingType")
+    service_location_mode: ServiceLocationMode | None = Field(default=None, alias="serviceLocationMode")
     price: float | Decimal | None = None
-    discount: str | None = None
+    discount: float | Decimal | None = Field(default=None, ge=0)
     pre_payment: bool | None = Field(default=None, alias="prePayment")
     pre_payment_percent: float | Decimal | None = Field(default=None, alias="prePaymentPercent")
-    service_image: list[str] | None = Field(default=None, alias="serviceImage")
+    service_image: list[ServiceImageItem] | None = Field(default=None, alias="serviceImage")
     duration: str | None = None
-    position: dict | None = None
-    location: dict | None = None
+    location: ServiceLocation | None = None
     status: bool | None = None
     active: bool | None = None
     allows_custom_offer: bool | None = Field(default=None, alias="allowsCustomOffer")

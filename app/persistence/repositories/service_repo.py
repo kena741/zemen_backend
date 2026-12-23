@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.domain.catalog import ServiceDomain
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.catalog import Category, Service, SubCategory
+from app.persistence.sqlalchemy.models.catalog import Category, Service, ServiceLike, SubCategory
 from app.persistence.sqlalchemy.models.identity import Provider
 
 
@@ -24,6 +24,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
         sub_category_name: str | None = None,
         provider_name: str | None = None,
         provider_email: str | None = None,
+        liked_user: list[str] | None = None,
     ) -> ServiceDomain:
         return ServiceDomain(
             id=entity.id,
@@ -36,10 +37,16 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             sub_category_id=entity.sub_category_id,
             sub_category_name=sub_category_name,
             type=entity.type,
+            pricing_type=entity.pricing_type,
             service_location_mode=entity.service_location_mode,
             price=float(entity.price),
-            discount=entity.discount,
+            discount=float(entity.discount) if entity.discount is not None else None,
             pre_payment=entity.pre_payment,
+            pre_payment_percent=(
+                float(entity.pre_payment_percent)
+                if entity.pre_payment_percent is not None
+                else None
+            ),
             feature=entity.feature,
             status=entity.status,
             active=entity.active,
@@ -50,14 +57,15 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             is_archived=entity.is_archived,
             approved=entity.approved,
             allows_custom_offer=bool(entity.allows_custom_offer),
+            billing_interval=entity.billing_interval,
+            billing_interval_count=entity.billing_interval_count,
             feature_requested_status=entity.feature_requested_status,
             feature_requested_at=entity.feature_requested_at,
             provider_name=provider_name,
             provider_email=provider_email,
-            liked_user=list(entity.liked_user or []),
+            liked_user=liked_user if liked_user is not None else [],
             review_count=entity.review_count or 0,
             review_sum=float(entity.review_sum or 0.0),
-            position=entity.position,
             location=entity.location,
             created_at=entity.created_at,
         )
@@ -72,32 +80,48 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             description=domain.description,
             address=domain.address,
             category_id=domain.category_id,
-            category_model={"id": str(domain.category_id), "categoryName": domain.category_name or "Category"},
             sub_category_id=domain.sub_category_id,
-            sub_category_model={"id": str(domain.sub_category_id), "subCategoryName": domain.sub_category_name or "SubCategory"},
             type=domain.type,
             service_location_mode=domain.service_location_mode,
             price=Decimal(str(domain.price)),
-            discount=domain.discount,
+            discount=Decimal(str(domain.discount)) if domain.discount is not None else None,
             pre_payment=domain.pre_payment,
+            pre_payment_percent=(
+                Decimal(str(domain.pre_payment_percent))
+                if domain.pre_payment_percent is not None
+                else None
+            ),
             feature=domain.feature,
             status=domain.status,
             active=domain.active if domain.active is not None else True,
             slug=domain.slug,
-            service_image=domain.service_image or [],
+            service_image=list(domain.service_image or []),
             video=domain.video,
             duration=domain.duration,
             is_archived=domain.is_archived or False,
             approved=domain.approved,
-            allows_custom_offer=False,
-            pricing_type=domain.type,
-            liked_user=domain.liked_user or [],
+            allows_custom_offer=domain.allows_custom_offer,
+            pricing_type=domain.pricing_type,
+            billing_interval=domain.billing_interval,
+            billing_interval_count=domain.billing_interval_count,
             review_count=domain.review_count,
             review_sum=Decimal(str(domain.review_sum)),
-            position=domain.position,
             location=domain.location,
             created_at=domain.created_at or now,
         )
+
+    async def _fetch_likes_map(self, service_ids: list[UUID]) -> dict[UUID, list[str]]:
+        if not service_ids:
+            return {}
+        res = await self.session.execute(
+            select(ServiceLike.service_id, ServiceLike.user_id).where(
+                ServiceLike.service_id.in_(service_ids)
+            )
+        )
+        likes_map: dict[UUID, list[str]] = {}
+        for sid, uid in res.all():
+            likes_map.setdefault(sid, []).append(str(uid))
+        return likes_map
 
     async def list_public_services(
         self,
@@ -137,9 +161,11 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
 
         stmt = stmt.order_by(Service.created_at.desc()).offset(offset).limit(limit)
         res = await self.session.execute(stmt)
+        rows = res.all()
+        likes_map = await self._fetch_likes_map([r[0].id for r in rows])
 
         items: list[ServiceDomain] = []
-        for s, c_name, sc_name, p_first, p_last, p_user, p_email in res.all():
+        for s, c_name, sc_name, p_first, p_last, p_user, p_email in rows:
             full = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
             items.append(
                 self.to_domain(
@@ -148,6 +174,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
                     sub_category_name=sc_name,
                     provider_name=full,
                     provider_email=p_email,
+                    liked_user=likes_map.get(s.id, []),
                 )
             )
         return items
@@ -158,7 +185,6 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
         offset: int = 0,
         limit: int = 50,
     ) -> list[ServiceDomain]:
-        uid_str = str(user_id)
         stmt = (
             select(
                 Service,
@@ -169,6 +195,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
                 Provider.user_name.label("prov_user"),
                 Provider.email.label("prov_email"),
             )
+            .join(ServiceLike, ServiceLike.service_id == Service.id)
             .outerjoin(Category, Service.category_id == Category.id)
             .outerjoin(SubCategory, Service.sub_category_id == SubCategory.id)
             .outerjoin(Provider, Service.provider_id == Provider.id)
@@ -176,15 +203,17 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
                 Service.is_archived.isnot(True),
                 Service.status.is_(True),
                 Service.approved.is_(True),
-                Service.liked_user.contains([uid_str]),
+                ServiceLike.user_id == user_id,
             )
             .order_by(Service.created_at.desc())
             .offset(offset)
             .limit(limit)
         )
         res = await self.session.execute(stmt)
+        rows = res.all()
+        likes_map = await self._fetch_likes_map([r[0].id for r in rows])
         items: list[ServiceDomain] = []
-        for s, c_name, sc_name, p_first, p_last, p_user, p_email in res.all():
+        for s, c_name, sc_name, p_first, p_last, p_user, p_email in rows:
             full = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
             items.append(
                 self.to_domain(
@@ -193,33 +222,48 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
                     sub_category_name=sc_name,
                     provider_name=full,
                     provider_email=p_email,
+                    liked_user=likes_map.get(s.id, []),
                 )
             )
         return items
 
     async def toggle_like(self, service_id: UUID, user_id: UUID) -> ServiceDomain | None:
-        stmt = select(Service).where(Service.id == service_id)
+        stmt = select(Service.id).where(Service.id == service_id)
         res = await self.session.execute(stmt)
-        entity = res.scalar_one_or_none()
-        if not entity:
+        if res.scalar_one_or_none() is None:
             return None
 
-        uid_str = str(user_id)
-        current_likes = list(entity.liked_user or [])
-        if uid_str in current_likes:
-            current_likes.remove(uid_str)
-        else:
-            current_likes.append(uid_str)
+        existing = (
+            await self.session.execute(
+                select(ServiceLike).where(
+                    ServiceLike.service_id == service_id,
+                    ServiceLike.user_id == user_id,
+                )
+            )
+        ).scalar_one_or_none()
 
-        entity.liked_user = current_likes
+        if existing is not None:
+            await self.session.execute(
+                delete(ServiceLike).where(
+                    ServiceLike.service_id == service_id,
+                    ServiceLike.user_id == user_id,
+                )
+            )
+        else:
+            self.session.add(
+                ServiceLike(
+                    service_id=service_id,
+                    user_id=user_id,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
         await self.session.flush()
         return await self.get_by_id_enriched(service_id)
 
     async def count_active_by_provider(self, provider_id: UUID) -> int:
         stmt = select(func.count(self.model.id)).where(
             self.model.provider_id == provider_id,
-            self.model.is_archived.isnot(True),
-            self.model.status.is_(True),
+            self.model.is_archived.isnot(True)
         )
         res = await self.session.execute(stmt)
         return int(res.scalar_one() or 0)
@@ -239,10 +283,6 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
         is_admin_or_system: bool = False,
     ) -> ServiceDomain | None:
         clean = {k: v for k, v in patch.items() if hasattr(self.model, k) and v is not None}
-        if not is_admin_or_system:
-            # Prevent provider from self-approving or self-featuring
-            clean.pop("approved", None)
-            clean.pop("feature", None)
         stmt = (
             update(self.model)
             .where(self.model.id == service_id, self.model.provider_id == provider_id)
@@ -292,9 +332,11 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
 
         stmt = stmt.order_by(Service.created_at.desc())
         res = await self.session.execute(stmt)
+        rows = res.all()
+        likes_map = await self._fetch_likes_map([r[0].id for r in rows])
 
         items: list[ServiceDomain] = []
-        for s, c_name, sc_name, p_first, p_last, p_user, p_email in res.all():
+        for s, c_name, sc_name, p_first, p_last, p_user, p_email in rows:
             full = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
             items.append(
                 self.to_domain(
@@ -303,6 +345,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
                     sub_category_name=sc_name,
                     provider_name=full,
                     provider_email=p_email,
+                    liked_user=likes_map.get(s.id, []),
                 )
             )
         return items
@@ -328,6 +371,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
         if not row:
             return None
         s, c_name, sc_name, p_first, p_last, p_user, p_email = row
+        likes_map = await self._fetch_likes_map([s.id])
         full = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
         return self.to_domain(
             s,
@@ -335,6 +379,7 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             sub_category_name=sc_name,
             provider_name=full,
             provider_email=p_email,
+            liked_user=likes_map.get(s.id, []),
         )
 
     async def approve_by_provider(self, provider_id: UUID) -> int:

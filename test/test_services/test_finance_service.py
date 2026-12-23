@@ -8,9 +8,12 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from app.config import settings
 from app.core.security.admin_deps import AdminContext
+from app.core.services import chapa_client
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.finance_service import FinanceAdminService
+from app.core.services.chapa_client import ChapaTransferResult
 from app.domain.finance import (
     CountryTaxDomain,
     ProviderPaymentMethodDomain,
@@ -187,7 +190,7 @@ async def test_complete_withdrawal_deducts_provider_wallet(finance_service, mock
 
 
 @pytest.mark.asyncio
-async def test_chapa_transfer_success(finance_service, mock_context):
+async def test_chapa_transfer_success(finance_service, mock_context, monkeypatch):
     service, w_repo, _, m_repo, _, _, session = finance_service
     w_id = uuid4()
     prov_id = uuid4()
@@ -213,11 +216,24 @@ async def test_chapa_transfer_success(finance_service, mock_context):
         )
     )
 
+    monkeypatch.setattr(settings, "CHAPA_SECRET_KEY", "test-chapa-secret")
+    mock_transfer = AsyncMock(
+        return_value=ChapaTransferResult(
+            reference="chapa-transfer-ref-123",
+            status="success",
+            message="Transfer queued",
+            raw_data={},
+        )
+    )
+    monkeypatch.setattr(chapa_client, "initiate_transfer", mock_transfer)
+
     res = await service.chapa_transfer(withdrawal_id=w_id, ctx=mock_context)
     assert res["amount"] == 1000.0
     assert res["chapa_fee"] == 10.0
     assert res["net_transfer_amount"] == 990.0
+    assert res["transfer_id"] == "chapa-transfer-ref-123"
     assert "payout-" in res["tx_ref"]
+    mock_transfer.assert_awaited_once()
 
 
 @pytest.mark.asyncio

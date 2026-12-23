@@ -143,7 +143,7 @@ async def test_create_booking_422_missing_provider_id(customer_client):
 
 @pytest.mark.asyncio
 async def test_list_provider_bookings_401_no_token(client):
-    resp = await client.get("/api/v1/bookings/provider")
+    resp = await client.get("/api/v1/providers/me/bookings")
     assert resp.status_code == 401
 
 
@@ -151,7 +151,7 @@ async def test_list_provider_bookings_401_no_token(client):
 async def test_list_provider_bookings_200(provider_client, seed_booking):
     ac, prov = provider_client
     bk = await seed_booking(provider_id=prov.id)
-    resp = await ac.get("/api/v1/bookings/provider")
+    resp = await ac.get("/api/v1/providers/me/bookings")
     assert resp.status_code == 200
     body = resp.json()
     assert "items" in body
@@ -188,7 +188,7 @@ async def test_get_booking_404(customer_client):
 async def test_provider_accept_booking_200(provider_client, seed_booking):
     ac, prov = provider_client
     bk = await seed_booking(provider_id=prov.id, status="pending")
-    resp = await ac.post(f"/api/v1/bookings/{bk.id}/accept")
+    resp = await ac.post(f"/api/v1/providers/me/bookings/{bk.id}/accept")
     assert resp.status_code == 200
     assert resp.json()["status"] == "accepted"
 
@@ -199,7 +199,7 @@ async def test_customer_cannot_accept_booking_403(customer_client, seed_booking,
     prov, _, _, _ = await seed_provider(phone="+251960000010")
     bk = await seed_booking(provider_id=prov.id, customer_id=cust.id, status="pending")
     # customer trying to call the provider-only accept endpoint
-    resp = await ac.post(f"/api/v1/bookings/{bk.id}/accept")
+    resp = await ac.post(f"/api/v1/providers/me/bookings/{bk.id}/accept")
     assert resp.status_code == 403
 
 
@@ -208,7 +208,7 @@ async def test_provider_reject_booking_200(provider_client, seed_booking):
     ac, prov = provider_client
     bk = await seed_booking(provider_id=prov.id, status="pending")
     resp = await ac.post(
-        f"/api/v1/bookings/{bk.id}/reject",
+        f"/api/v1/providers/me/bookings/{bk.id}/decline",
         json={"reason": "Unavailable on that date"},
     )
     assert resp.status_code == 200
@@ -243,7 +243,7 @@ async def test_cancel_requires_customer_role(provider_client, seed_booking):
 async def test_verify_otp_invalid(client, seed_booking):
     bk = await seed_booking(otp="123456")
     resp = await client.post(
-        f"/api/v1/bookings/{bk.id}/verify-otp",
+        f"/api/v1/providers/me/bookings/{bk.id}/verify-otp",
         json={"otp": "000000"},
     )
     assert resp.status_code == 200

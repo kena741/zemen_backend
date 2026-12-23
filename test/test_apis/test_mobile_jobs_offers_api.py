@@ -91,6 +91,15 @@ def test_customer_job_requests_flow(api_client, mock_customer_jobs_service, mock
         status="rejected",
         accepted=False,
     )
+    mock_customer_jobs_service.accept_bid.return_value = JobRequestDomain(
+        id=job_id,
+        customer_id=cust_id,
+        provider_id=uuid4(),
+        title="Updated Carpentry",
+        status="accepted",
+        accepted=True,
+        bid_price="1500",
+    )
     mock_shared_job_service.get_job_for_actor.return_value = job_domain
 
     ctx = AuthContext(
@@ -156,6 +165,21 @@ def test_customer_job_requests_flow(api_client, mock_customer_jobs_service, mock
     res_close = client.post(f"/api/v1/customers/me/jobs/{job_id}/close")
     assert res_close.status_code == 200
     assert res_close.json()["status"] == "rejected"
+
+    # Accept a provider bid
+    provider_id = uuid4()
+    res_accept = client.post(
+        f"/api/v1/customers/me/jobs/{job_id}/accept-bid",
+        json={"providerId": str(provider_id), "bidPrice": "1500"},
+    )
+    assert res_accept.status_code == 200
+    assert res_accept.json()["accepted"] is True
+    mock_customer_jobs_service.accept_bid.assert_awaited_once_with(
+        job_id=job_id,
+        customer_id=cust_id,
+        provider_id=provider_id,
+        bid_price="1500",
+    )
 
     # Delete job
     res_del = client.delete(f"/api/v1/customers/me/jobs/{job_id}")

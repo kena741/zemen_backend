@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from pydantic import ConfigDict, Field
+from decimal import Decimal, InvalidOperation
+
+from pydantic import ConfigDict, Field, field_validator
 
 from app.api.v1.schemas.base import MobileApiSchema
 from app.api.v1.schemas.enums import FeatureRequestStatus
@@ -37,7 +39,31 @@ class CustomerJobPatch(MobileApiSchema):
     price: str | None = None
 
 
+class CustomerJobAcceptBid(MobileApiSchema):
+    """Accept a provider bid on a customer-owned job request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: UUID = Field(alias="providerId")
+    bid_price: str = Field(alias="bidPrice")
+
+    @field_validator("bid_price")
+    @classmethod
+    def _validate_bid_price(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Bid price must not be empty.")
+        try:
+            parsed = Decimal(cleaned)
+        except InvalidOperation as exc:
+            raise ValueError("Bid price must be a valid number.") from exc
+        if not parsed.is_finite() or parsed <= 0:
+            raise ValueError("Bid price must be greater than zero.")
+        return cleaned
+
+
 __all__ = [
+    "CustomerJobAcceptBid",
     "CustomerJobCreate",
     "CustomerJobPatch",
     "JobRequestOut",

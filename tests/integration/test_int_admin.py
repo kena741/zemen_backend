@@ -712,11 +712,13 @@ async def test_admin_register_lead_customer_succeeds_without_fk_error(
     db_session: AsyncSession,
 ):
     from sqlalchemy import select
+    from app.core.sms.provider import MockSMSProvider, get_sms_provider, set_sms_provider
     from app.persistence.sqlalchemy.models.users import User
 
     client, _ = admin_client
     suffix = secrets.randbelow(90000000) + 10000000
     local_phone = f"09{suffix}"
+    expected_phone = f"+2519{suffix}"
 
     bulk_resp = await client.post(
         "/api/v1/admin/customers/bulk-leads",
@@ -734,16 +736,33 @@ async def test_admin_register_lead_customer_succeeds_without_fk_error(
     assert bulk_resp.status_code == 200, bulk_resp.text
     lead_id = bulk_resp.json()["created"][0]["id"]
 
-    reg_resp = await client.post(
-        f"/api/v1/admin/customers/{lead_id}/register",
-        json={},
-    )
-    assert reg_resp.status_code == 200, reg_resp.text
-    user_id = reg_resp.json()["data"]["user_id"]
-    user_row = (
-        await db_session.execute(select(User).where(User.id == user_id))
-    ).scalar_one()
-    assert user_row.role == "customer"
+    prev_provider = get_sms_provider()
+    mock_sms = MockSMSProvider()
+    set_sms_provider(mock_sms)
+    try:
+        reg_resp = await client.post(
+            f"/api/v1/admin/customers/{lead_id}/register",
+            json={},
+        )
+        assert reg_resp.status_code == 200, reg_resp.text
+        reg_body = reg_resp.json()
+        temp_pwd = reg_body["temporaryPassword"]
+        assert reg_body["sms"] == {"sent": True, "recipient": expected_phone}
+        assert len(mock_sms.dispatched_messages) == 1
+        assert mock_sms.dispatched_messages[0] == {
+            "recipient": expected_phone,
+            "message": (
+                "ሰላም Lead! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
+                f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፦ {temp_pwd}"
+            ),
+        }
+        user_id = reg_body["data"]["user_id"]
+        user_row = (
+            await db_session.execute(select(User).where(User.id == user_id))
+        ).scalar_one()
+        assert user_row.role == "customer"
+    finally:
+        set_sms_provider(prev_provider)
 
 
 @pytest.mark.asyncio
@@ -932,10 +951,8 @@ async def test_admin_create_customer_sends_password_sms(
         assert len(mock_sms.dispatched_messages) == 1
         assert mock_sms.dispatched_messages[0]["recipient"] == expected_phone
         assert mock_sms.dispatched_messages[0]["message"] == (
-            "Hello Hanna! Thank you for choosing Zemen Service. "
-            "Your Zemen Service customer account has been opened. "
-            f"Log in with your phone number and this temporary password: {temp_pwd}. "
-            "You can change your password after logging in."
+            "ሰላም Hanna! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
+            f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፦ {temp_pwd}"
         )
 
         # Customer can log in using the password dispatched via SMS

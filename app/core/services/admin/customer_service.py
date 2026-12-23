@@ -19,7 +19,6 @@ from app.core.services.admin.user_account_service import (
     build_customer_account_sms,
     dispatch_password_sms,
 )
-from app.core.sms.provider import get_sms_provider
 from app.core.utils.phone import normalize_ethiopian_phone
 from app.domain.customer import (
     CustomerDomain,
@@ -603,16 +602,9 @@ class CustomerAdminService:
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
 
-        sms_message = (
-            f"ሰላም {first_name}! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
-            f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፡ {temp_pwd}"
-        )
-        sent = await get_sms_provider().send_sms(recipient, sms_message)
-        sms_result = (
-            {"sent": True, "recipient": recipient}
-            if sent
-            else {"sent": False, "error": "SMS send failed", "recipient": recipient}
-        )
+        sms_message = build_customer_account_sms(first_name=first_name, password=temp_pwd)
+        sms_result = await dispatch_password_sms(recipient, sms_message)
+        sent = sms_result["sent"]
 
         await self.audit_service.log_action(
             action="customers.register",

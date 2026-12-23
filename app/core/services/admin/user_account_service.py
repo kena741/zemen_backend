@@ -31,10 +31,8 @@ def build_customer_account_sms(first_name: str, password: str) -> str:
     """Build the onboarding SMS message sent when an admin creates a customer."""
     name = (first_name or "Customer").strip() or "Customer"
     return (
-        f"Hello {name}! Thank you for choosing Zemen Service. "
-        f"Your Zemen Service customer account has been opened. "
-        f"Log in with your phone number and this temporary password: {password}. "
-        f"You can change your password after logging in."
+        f"ሰላም {name}! የ Zemen Service አገልግሎት ፈላጊ አካውንትዎ ተከፍቷል። "
+        f"በስልክ ቁጥርዎ እና በዚህ ጊዜያዊ የይለፍ ቃል ይግቡ፦ {password}"
     )
 
 

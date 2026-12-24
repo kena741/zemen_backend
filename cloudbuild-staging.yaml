@@ -104,7 +104,7 @@ steps:
           --platform managed \
           --port 8080 \
           --quiet \
-          --set-env-vars "ENVIRONMENT=staging,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true,TELEBIRR_ENVIRONMENT=production,TELEBIRR_VERIFY_SSL=false,CHAPA_INITIALIZE_URL=https://zemen-chapa-relay.zemen-chapa-relay.workers.dev/v1/transaction/initialize,CHAPA_VERIFY_URL=https://zemen-chapa-relay.zemen-chapa-relay.workers.dev/v1/transaction/verify,CHAPA_BANKS_URL=https://zemen-chapa-relay.zemen-chapa-relay.workers.dev/v1/banks" \
+          --set-env-vars "ENVIRONMENT=staging,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true,TELEBIRR_ENVIRONMENT=production,TELEBIRR_VERIFY_SSL=false" \
           --set-secrets=STAGING_DATABASE_URL=STAGING_DATABASE_URL:latest \
           --set-secrets=STAGING_CHAPA_SECRET_KEY=STAGING_CHAPA_SECRET_KEY:latest \
           --set-secrets=STAGING_CHAPA_WEBHOOK_SECRET=STAGING_CHAPA_WEBHOOK_SECRET:latest \

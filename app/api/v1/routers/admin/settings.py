@@ -13,9 +13,12 @@ from app.api.v1.schemas.admin.requests.settings import (
     CouponUpdateRequest,
     LanguageBulkMutateRequest,
     MobileAppConfigPatchRequest,
+    SettingSingleUpdateRequest,
     SettingsUpdateRequest,
 )
 from app.api.v1.schemas.admin.responses.settings import (
+    AppSettingResponseItem,
+    AppSettingSingleResponse,
     CouponListResponse,
     CouponResponseItem,
     CouponSingleResponse,
@@ -119,6 +122,23 @@ async def update_settings(
     payload = body.model_dump(exclude_unset=True, by_alias=True)
     res = await service.update_settings(payload=payload, ctx=ctx)
     return SettingsUpdateResponse(data=res)
+
+
+@router.patch(
+    "/admin/settings/{setting_id}",
+    response_model=AppSettingSingleResponse,
+    operation_id="admin_settings_update_single",
+    summary="Update a single platform configuration section by ID",
+)
+async def update_single_setting(
+    setting_id: str,
+    body: SettingSingleUpdateRequest,
+    ctx: CanWriteSettings,
+    db: Db,
+) -> AppSettingSingleResponse:
+    service = _get_settings_service(db)
+    updated = await service.update_setting(setting_id=setting_id, data=body.data, ctx=ctx)
+    return AppSettingSingleResponse(data=AppSettingResponseItem.model_validate(updated))
 
 
 @router.post(

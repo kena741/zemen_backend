@@ -292,3 +292,72 @@ async def test_admin_settings_save_and_get_all_sections(admin_client):
     assert "languageSettings" in body
     assert "languages" in body
 
+
+@pytest.mark.asyncio
+async def test_admin_settings_patch_single_by_id_and_alias(admin_client):
+    client, _ = admin_client
+
+    # Alias normalization (paymentSettings -> payment) and secret redaction
+    patch_resp = await client.patch(
+        "/api/v1/admin/settings/paymentSettings",
+        json={
+            "data": {
+                "chapa": {
+                    "enable": True,
+                    "publicKey": "CHAPUBK_SINGLE",
+                    "secretKey": "CHASECK_SINGLE_SECRET",
+                }
+            }
+        },
+    )
+    assert patch_resp.status_code == 200
+    body = patch_resp.json()["data"]
+    assert body["id"] == "payment"
+    assert body["data"]["chapa"]["publicKey"] == "CHAPUBK_SINGLE"
+    assert "secretKey" not in body["data"]["chapa"]
+    assert body["updatedAt"] is not None
+
+    # Verify persisted value is returned on filtered GET
+    get_resp = await client.get("/api/v1/admin/settings?id=payment")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["paymentSettings"]["chapa"]["publicKey"] == "CHAPUBK_SINGLE"
+
+    # List section (statusOptions -> status)
+    status_resp = await client.patch(
+        "/api/v1/admin/settings/statusOptions",
+        json={"data": [{"flag": "completed", "name": "Completed"}]},
+    )
+    assert status_resp.status_code == 200
+    assert status_resp.json()["data"]["id"] == "status"
+    assert status_resp.json()["data"]["data"] == [{"flag": "completed", "name": "Completed"}]
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_patch_single_validation_and_errors(admin_client):
+    client, _ = admin_client
+
+    unknown_resp = await client.patch(
+        "/api/v1/admin/settings/unknown_section",
+        json={"data": {"foo": "bar"}},
+    )
+    assert unknown_resp.status_code == 404
+
+    for lang_id in ("languages", "languageSettings"):
+        lang_resp = await client.patch(
+            f"/api/v1/admin/settings/{lang_id}",
+            json={"data": {"en": "English"}},
+        )
+        assert lang_resp.status_code == 400
+
+    wrong_list_resp = await client.patch(
+        "/api/v1/admin/settings/payment",
+        json={"data": [{"bad": "shape"}]},
+    )
+    assert wrong_list_resp.status_code == 422
+
+    wrong_dict_resp = await client.patch(
+        "/api/v1/admin/settings/status",
+        json={"data": {"bad": "shape"}},
+    )
+    assert wrong_dict_resp.status_code == 422
+

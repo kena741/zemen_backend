@@ -35,6 +35,12 @@ class SettingsUpdateRequest(BaseModel):
     language_deleted_ids: list[UUID] | None = Field(default=None, alias="languageDeletedIds")
 
 
+class SettingSingleUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    data: dict[str, Any] | list[dict[str, Any]]
+
+
 class LanguageBulkMutateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

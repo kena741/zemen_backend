@@ -50,6 +50,13 @@ _SECTION_DEFS: tuple[tuple[str, str, Any], ...] = (
     ("constants", "constants", {}),
 )
 
+_LANGUAGE_ALIASES = frozenset({"languages", "language_settings", "languageSettings"})
+
+_SECTION_BY_RESP_KEY: dict[str, tuple[str, Any]] = {
+    resp_key: (SECTION_KEYS[section_key][0], default)
+    for resp_key, section_key, default in _SECTION_DEFS
+}
+
 # Maps any accepted filter token (DB id, camelCase, or snake_case) -> response_dict_key
 _FILTER_ALIASES: dict[str, str] = {
     **{resp_key: resp_key for resp_key, _, _ in _SECTION_DEFS},
@@ -62,6 +69,23 @@ _FILTER_ALIASES: dict[str, str] = {
     "language_settings": "language_settings",
     "languageSettings": "language_settings",
 }
+
+
+def _resolve_setting_section(setting_id: str) -> tuple[str, Any]:
+    """Resolve a setting ID or alias to its primary DB ID and default shape."""
+    cleaned = setting_id.strip()
+    if cleaned in _LANGUAGE_ALIASES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Languages are managed separately; use POST /api/v1/settings/languages",
+        )
+    resp_key = _FILTER_ALIASES.get(cleaned)
+    if resp_key is None or resp_key not in _SECTION_BY_RESP_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Setting '{setting_id}' not found",
+        )
+    return _SECTION_BY_RESP_KEY[resp_key]
 
 
 def _normalize_filter_tokens(ids: list[str] | None) -> list[str]:
@@ -214,6 +238,44 @@ class SettingsAdminService:
             "app_rows": app_rows,
             "language_rows": lang_rows,
         }
+
+    async def update_setting(
+        self,
+        setting_id: str,
+        data: dict[str, Any] | list[dict[str, Any]],
+        ctx: AdminContext | None = None,
+    ) -> AppSettingDomain:
+        """Upsert a single known app_settings section by ID or alias."""
+        primary_key, default = _resolve_setting_section(setting_id)
+        expects_list = isinstance(default, list)
+        if expects_list and not isinstance(data, list):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Setting '{primary_key}' requires a list payload",
+            )
+        if not expects_list and not isinstance(data, dict):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Setting '{primary_key}' requires an object payload",
+            )
+
+        setting = await self.app_settings_repo.upsert_setting(
+            setting_id=primary_key,
+            data=data,
+        )
+        await self.audit_service.log_action(
+            action="settings.update",
+            resource_type="app_settings",
+            resource_id=primary_key,
+            summary=f"Updated setting '{primary_key}'",
+            metadata={"setting_id": primary_key, "requested_id": setting_id},
+            ctx=ctx,
+        )
+        return AppSettingDomain(
+            id=setting.id,
+            data=redact_secrets(setting.data),
+            updated_at=setting.updated_at,
+        )
 
     async def bulk_mutate_languages(
         self,

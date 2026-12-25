@@ -43,6 +43,18 @@ class SettingsUpdateResponse(BaseModel):
     data: dict[str, Any]
 
 
+class AppSettingResponseItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: str
+    data: dict[str, Any] | list[Any]
+    updated_at: datetime | None = Field(default=None, serialization_alias="updatedAt")
+
+
+class AppSettingSingleResponse(BaseModel):
+    data: AppSettingResponseItem
+
+
 class MobileAppConfigResponseItem(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 

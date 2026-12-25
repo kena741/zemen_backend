@@ -454,3 +454,12 @@ def test_refund_on_decline_and_recurring_scan(
     assert res_scan.status_code == 200
     assert res_scan.json()["flagged_count"] == 3
 
+
+def test_legacy_bookings_router_hidden_from_openapi(api_client):
+    client = api_client()
+    schema = client.get("/openapi.json").json()
+    assert "/api/v1/bookings" not in schema["paths"]
+    assert "/api/v1/bookings/{booking_id}" not in schema["paths"]
+    assert "/api/v1/bookings/recurring-cycle-due/scan" not in schema["paths"]
+    assert "/api/v1/customers/me/bookings" in schema["paths"]
+

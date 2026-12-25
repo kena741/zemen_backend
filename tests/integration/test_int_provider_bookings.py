@@ -64,16 +64,40 @@ async def test_provider_bookings_list_filters_and_detail(
 
 
 @pytest.mark.asyncio
-async def test_provider_monthly_earnings(provider_client, seed_booking):
+async def test_provider_monthly_earnings(provider_client, db_session: AsyncSession, seed_booking):
     ac, prov = provider_client
-    await seed_booking(provider_id=prov.id, status="completed")
+    active_bk = await seed_booking(provider_id=prov.id, status="completed")
+    active_bk.total_amount = Decimal("250.00")
+    archived_bk = await seed_booking(provider_id=prov.id, status="completed")
+    archived_bk.total_amount = Decimal("400.00")
+    archived_bk.is_archived = True
+    await db_session.flush()
+    year = active_bk.booking_date.year
 
-    resp = await ac.get("/api/v1/providers/me/bookings/earnings/monthly")
+    # Default excludes archived completed bookings
+    resp = await ac.get(f"/api/v1/providers/me/bookings/earnings/monthly?year={year}")
     assert resp.status_code == 200
     data = resp.json()
     assert isinstance(data, list)
     assert len(data) >= 1
-    assert data[0]["completedBookingsCount"] >= 1
+    assert sum(row["completedBookingsCount"] for row in data) == 1
+    assert sum(row["totalEarnings"] for row in data) == 250.0
+
+    # includeArchived=true includes archived completed bookings
+    resp_arch = await ac.get(
+        f"/api/v1/providers/me/bookings/earnings/monthly?year={year}&includeArchived=true"
+    )
+    assert resp_arch.status_code == 200
+    arch_data = resp_arch.json()
+    assert sum(row["completedBookingsCount"] for row in arch_data) == 2
+    assert sum(row["totalEarnings"] for row in arch_data) == 650.0
+
+    # is_archived=true alias also works
+    resp_alias = await ac.get(
+        f"/api/v1/providers/me/bookings/earnings/monthly?year={year}&is_archived=true"
+    )
+    assert resp_alias.status_code == 200
+    assert sum(row["completedBookingsCount"] for row in resp_alias.json()) == 2
 
 
 @pytest.mark.asyncio
@@ -211,3 +235,44 @@ async def test_provider_decline_and_refund_on_decline(
     assert resp_ref.json()["status"] == "success"
     assert resp_ref.json()["refunded_amount"] == 550.0
     refund_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_provider_booking_in_progress_hold_extra_payment_approval_flow(
+    provider_client,
+    seed_booking,
+    seed_customer,
+):
+    ac, prov = provider_client
+    cust, _, _, _ = await seed_customer()
+    bk = await seed_booking(
+        provider_id=prov.id,
+        customer_id=cust.id,
+        status="pending",
+        otp="112233",
+    )
+
+    # pending -> accepted -> in_progress -> hold -> pending_extra_payment -> pending_approval -> completed
+    assert (await ac.post(f"/api/v1/providers/me/bookings/{bk.id}/accept")).status_code == 200
+
+    for target, payload in (
+        ("in_progress", {"status": "in_progress"}),
+        ("hold", {"status": "hold", "reason": "Waiting on materials"}),
+        ("pending_extra_payment", {"status": "pending_extra_payment"}),
+        ("pending_approval", {"status": "pending_approval"}),
+        ("completed", {"status": "completed", "otp": "112233"}),
+    ):
+        resp = await ac.post(f"/api/v1/providers/me/bookings/{bk.id}/status", json=payload)
+        assert resp.status_code == 200, f"Failed {target}: {resp.text}"
+        assert resp.json()["status"] == target
+
+    # Also verify skipping hold: in_progress -> pending_approval -> completed
+    bk2 = await seed_booking(provider_id=prov.id, customer_id=cust.id, status="accepted", otp="445566")
+    for target, payload in (
+        ("in_progress", {"status": "in_progress"}),
+        ("pending_approval", {"status": "pending_approval"}),
+        ("completed", {"status": "completed", "otp": "445566"}),
+    ):
+        resp = await ac.post(f"/api/v1/providers/me/bookings/{bk2.id}/status", json=payload)
+        assert resp.status_code == 200, f"Failed {target}: {resp.text}"
+        assert resp.json()["status"] == target

@@ -363,21 +363,26 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         return await self.get_by_id_enriched(entity.id) or self.to_domain(entity)
 
     async def get_monthly_earnings(
-        self, provider_id: UUID, year: int | None = None
+        self,
+        provider_id: UUID,
+        year: int | None = None,
+        include_archived: bool = False,
     ) -> list[MonthlyEarningsDomain]:
         target_year = year or datetime.now(timezone.utc).year
+        conditions = [
+            BookedService.provider_id == provider_id,
+            BookedService.status == "completed",
+            extract("year", BookedService.booking_date) == target_year,
+        ]
+        if not include_archived:
+            conditions.append(BookedService.is_archived.is_(False))
         stmt = (
             select(
                 extract("month", BookedService.booking_date).label("month"),
                 func.sum(BookedService.total_amount).label("total"),
                 func.count(BookedService.id).label("count"),
             )
-            .where(
-                BookedService.provider_id == provider_id,
-                BookedService.status == "completed",
-                BookedService.is_archived.is_(False),
-                extract("year", BookedService.booking_date) == target_year,
-            )
+            .where(*conditions)
             .group_by(extract("month", BookedService.booking_date))
             .order_by(extract("month", BookedService.booking_date).asc())
         )

@@ -66,9 +66,16 @@ async def get_my_monthly_earnings(
     ctx: RequireProvider,
     service: Annotated[ProviderBookingsService, Depends(get_provider_bookings_service)],
     year: int | None = Query(None),
+    include_archived: bool = Query(False, alias="includeArchived"),
+    is_archived: bool | None = Query(None, include_in_schema=False),
 ) -> list[MonthlyEarningsOut]:
     assert ctx.provider_id is not None
-    earnings = await service.get_monthly_earnings(provider_id=ctx.provider_id, year=year)
+    effective_include_archived = is_archived if is_archived is not None else include_archived
+    earnings = await service.get_monthly_earnings(
+        provider_id=ctx.provider_id,
+        year=year,
+        include_archived=effective_include_archived,
+    )
     return [MonthlyEarningsOut.model_validate(e) for e in earnings]
 
 
@@ -150,7 +157,7 @@ async def assign_handyman_to_booking(
     "/me/bookings/{booking_id}/status",
     response_model=BookingOut,
     operation_id="providers_update_booking_status",
-    summary="Provider updates booking lifecycle status (on_going, hold, completed)",
+    summary="Provider updates booking lifecycle status (in_progress, hold, pending_approval, pending_extra_payment, completed)",
 )
 async def update_my_booking_status(
     booking_id: UUID,

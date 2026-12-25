@@ -130,3 +130,86 @@ class MonthlyEarningsDomain:
     month_name: str
     total_earnings: float
     completed_bookings_count: int
+
+
+# Allowed booking lifecycle transitions:
+# pending -> accepted -> in_progress -> (hold optional) -> pending_approval / pending_extra_payment -> completed
+# (with legacy on_going / on_the_way aliases and direct in_progress -> completed preserved)
+_IN_PROGRESS_TARGETS: set[str] = {
+    "hold",
+    "pending_approval",
+    "pending_extra_payment",
+    "completed",
+}
+
+PROVIDER_BOOKING_TRANSITIONS: dict[str, set[str]] = {
+    "pending": {"accepted", "declined", "rejected"},
+    "accepted": {"on_the_way", "on_going", "in_progress", "declined", "rejected"},
+    "on_the_way": {"on_going", "in_progress", *_IN_PROGRESS_TARGETS},
+    "on_going": set(_IN_PROGRESS_TARGETS),
+    "in_progress": set(_IN_PROGRESS_TARGETS),
+    "hold": {
+        "on_the_way",
+        "on_going",
+        "in_progress",
+        "pending_approval",
+        "pending_extra_payment",
+        "completed",
+    },
+    "pending_extra_payment": {
+        "pending_approval",
+        "completed",
+        "in_progress",
+        "on_going",
+        "on_the_way",
+    },
+    "pending_approval": {"completed"},
+}
+
+CUSTOMER_BOOKING_TRANSITIONS: dict[str, set[str]] = {
+    "pending": {"cancelled"},
+    "accepted": {"cancelled", "completed"},
+    "on_going": {"completed"},
+    "on_the_way": {"completed"},
+    "in_progress": {"completed"},
+    "hold": {"completed"},
+    "pending_approval": {"completed"},
+}
+
+
+def build_booking_transition_updates(
+    booking: BookingDomain,
+    *,
+    current_status: str,
+    target_status: str,
+    now: datetime,
+    reason: str | None = None,
+    mark_payment_completed: bool = True,
+) -> dict[str, Any]:
+    """Build field updates (start_time, hold_time, end_time, payment flags) for a status change."""
+    updates: dict[str, Any] = {"status": target_status}
+    if reason:
+        updates["reason"] = reason
+
+    if current_status == "hold" and target_status != "hold":
+        hold_records = list(booking.hold_time or [])
+        if hold_records:
+            last_hold = dict(hold_records[-1])
+            last_hold["resumed_at"] = now.isoformat()
+            hold_records[-1] = last_hold
+            updates["hold_time"] = hold_records
+
+    if target_status in {"on_the_way", "on_going", "in_progress"}:
+        if current_status == "accepted":
+            updates["start_time"] = now
+    elif target_status == "hold":
+        hold_records = list(booking.hold_time or [])
+        hold_records.append({"held_at": now.isoformat(), "reason": reason})
+        updates["hold_time"] = hold_records
+    elif target_status == "completed":
+        updates["end_time"] = now
+        if mark_payment_completed:
+            updates["payment_status"] = "payment_completed"
+            updates["payment_completed"] = True
+
+    return updates

@@ -10,17 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.services import booking_service, handyman_service
+from app.domain.booking import PROVIDER_BOOKING_TRANSITIONS
 from app.persistence.sqlalchemy.models import BookedService, ServiceOffer
 
 # Allowed forward transitions for provider-driven flow (non-finance).
 PROVIDER_TRANSITIONS: dict[str, set[str]] = {
+    **PROVIDER_BOOKING_TRANSITIONS,
     "pending": {"accepted", "rejected"},
-    "accepted": {"on_the_way", "in_progress", "hold", "rejected"},
-    "on_the_way": {"in_progress", "hold", "completed"},
-    "in_progress": {"hold", "completed", "pending_extra_payment"},
-    "hold": {"in_progress", "on_the_way", "completed"},
-    "pending_extra_payment": {"pending_approval", "in_progress"},
-    "pending_approval": {"completed"},  # admin_paid stays admin-only
 }
 
 FINANCE_STATUSES = frozenset({"admin_paid", "completed"})  # completed may still need Edge for wallet

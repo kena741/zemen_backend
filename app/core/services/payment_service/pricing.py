@@ -19,7 +19,7 @@ REFUNDABLE_BOOKING_STATUSES = frozenset(
     {"pending", "accepted", "rejected", "declined", "cancelled"}
 )
 COMPLETABLE_BOOKING_STATUSES = frozenset(
-    {"accepted", "on_the_way", "in_progress", "hold", "pending_approval", "pending_extra_payment"}
+    {"accepted", "on_the_way", "on_going", "in_progress", "hold", "pending_approval", "pending_extra_payment"}
 )
 
 

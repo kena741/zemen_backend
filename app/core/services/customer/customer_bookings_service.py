@@ -18,7 +18,10 @@ from app.core.services.customer.booking_pricing import (
     calculate_booking_breakdown,
     compute_recurring_period,
 )
-from app.domain.booking import BookingDomain
+from app.domain.booking import (
+    BookingDomain,
+    CUSTOMER_BOOKING_TRANSITIONS as CUSTOMER_TRANSITIONS,
+)
 from app.domain.catalog import ServiceDomain
 from app.domain.exceptions import (
     EntityNotFoundError,
@@ -33,16 +36,6 @@ from app.persistence.repositories.notification_repo import NotificationRepositor
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.service_repo import ServiceRepository
 from app.persistence.repositories.tax_repo import CountryTaxRepository
-
-CUSTOMER_TRANSITIONS = {
-    "pending": {"cancelled"},
-    "accepted": {"cancelled", "completed"},
-    "on_going": {"completed"},
-    "on_the_way": {"completed"},
-    "in_progress": {"completed"},
-    "hold": {"completed"},
-    "pending_approval": {"completed"},
-}
 
 
 def _primary_service_image(images: list[dict | str] | None) -> str | None:

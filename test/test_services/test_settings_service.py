@@ -41,8 +41,15 @@ async def test_get_settings():
     audit_service = AsyncMock()
 
     app_settings_repo.list_all_settings.return_value = [
-        AppSettingDomain(id="payment", data={"chapa_enabled": True}),
+        AppSettingDomain(
+            id="payment",
+            data={"chapa": {"enable": True, "publicKey": "CHAPUBK", "secretKey": "CHASECK"}},
+        ),
         AppSettingDomain(id="contact_us", data={"phone": "+251911223344"}),
+        AppSettingDomain(
+            id="commission_tiers",
+            data={"bands": [{"fee": 500, "maxGross": 10000}], "currency": "ETB"},
+        ),
     ]
     language_repo.list_languages.return_value = [
         LanguageDomain(id=uuid4(), code="en", name="English", active=True),
@@ -59,9 +66,50 @@ async def test_get_settings():
     )
 
     settings = await service.get_settings()
-    assert settings["payment_settings"]["chapa_enabled"] is True
+    assert settings["payment_settings"]["chapa"]["enable"] is True
+    assert settings["payment_settings"]["chapa"]["publicKey"] == "CHAPUBK"
+    assert "secretKey" not in settings["payment_settings"]["chapa"]
+    assert settings["commission_tiers"]["currency"] == "ETB"
     assert settings["contact_us"]["phone"] == "+251911223344"
     assert len(settings["languages"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_get_settings_filtered_by_ids():
+    app_settings_repo = AsyncMock()
+    language_repo = AsyncMock()
+
+    app_settings_repo.list_settings_by_ids.return_value = [
+        AppSettingDomain(
+            id="payment",
+            data={
+                "chapa": {"enable": True, "isActive": True, "secretKey": "CHASECK"},
+                "telebirr": {"enable": False},
+            },
+        ),
+        AppSettingDomain(
+            id="commission_tiers",
+            data={"bands": [{"fee": 500, "maxGross": 10000}], "currency": "ETB"},
+        ),
+    ]
+
+    service = SettingsAdminService(
+        app_settings_repo=app_settings_repo,
+        language_repo=language_repo,
+        mobile_config_repo=AsyncMock(),
+        coupon_repo=AsyncMock(),
+        nav_action_counts_repo=AsyncMock(),
+        audit_service=AsyncMock(),
+    )
+
+    filtered = await service.get_settings(ids=["payment,commission_tiers"])
+    assert list(filtered.keys()) == ["payment_settings", "commission_tiers"]
+    assert filtered["payment_settings"]["chapa"] == {"enable": True, "isActive": True}
+    assert filtered["payment_settings"]["telebirr"] == {"enable": False}
+    assert filtered["commission_tiers"]["currency"] == "ETB"
+    assert not app_settings_repo.list_all_settings.called
+    assert not language_repo.list_languages.called
+    assert app_settings_repo.list_settings_by_ids.called
 
 
 @pytest.mark.asyncio
@@ -103,6 +151,48 @@ async def test_update_settings(mock_admin_ctx):
     assert language_repo.upsert_language.called
     assert language_repo.delete_languages.called
     assert audit_service.log_action.called
+
+
+@pytest.mark.asyncio
+async def test_update_settings_all_sections_snake_and_camel(mock_admin_ctx):
+    app_settings_repo = AsyncMock()
+    app_settings_repo.upsert_setting.side_effect = (
+        lambda setting_id, data: AppSettingDomain(id=setting_id, data=data)
+    )
+    service = SettingsAdminService(
+        app_settings_repo=app_settings_repo,
+        language_repo=AsyncMock(),
+        mobile_config_repo=AsyncMock(),
+        coupon_repo=AsyncMock(),
+        nav_action_counts_repo=AsyncMock(),
+        audit_service=AsyncMock(),
+    )
+
+    payload = {
+        "app_settings": {"aboutAppZemenService": "<p>About</p>"},
+        "general_settings": {"siteName": "Zemen"},
+        "policy_settings": {"privacyPolicy": "<p>Privacy</p>"},
+        "payment_settings": {"chapa": {"enable": True}},
+        "contact_us": {"email": "support@zemenservice.com"},
+        "admin_commission": {"value": "10", "isFix": False, "active": True},
+        "commission_tiers": {"currency": "ETB", "bands": []},
+        "status_options": [{"flag": "pending", "name": "Pending"}],
+        "constants": {"minimum_amount_withdraw": "15"},
+    }
+
+    res = await service.update_settings(payload, ctx=mock_admin_ctx)
+    saved_ids = [r.id for r in res["app_rows"]]
+    assert saved_ids == [
+        "settings",
+        "general",
+        "policy",
+        "payment",
+        "contact_us",
+        "admin_commission",
+        "commission_tiers",
+        "status",
+        "constant",
+    ]
 
 
 @pytest.mark.asyncio

@@ -35,6 +35,12 @@ async def test_app_settings_repo_lifecycle():
     assert len(all_settings) == 1
     assert all_settings[0].id == "settings"
 
+    by_ids = await repo.list_settings_by_ids(["settings"])
+    assert len(by_ids) == 1
+    assert by_ids[0].id == "settings"
+
+    assert await repo.list_settings_by_ids([]) == []
+
     by_id = await repo.get_setting_by_id("settings")
     assert by_id is not None
     assert by_id.id == "settings"

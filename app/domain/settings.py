@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 @dataclass
 class AppSettingDomain:
     id: str
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] | list[Any] = field(default_factory=dict)
     updated_at: datetime | None = None
 
 

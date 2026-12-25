@@ -28,13 +28,22 @@ class AppSettingsRepository(BaseRepository[AppSetting, AppSettingDomain]):
         res = await self.session.execute(stmt)
         return [self.to_domain(r) for r in res.scalars().all()]
 
+    async def list_settings_by_ids(self, setting_ids: list[str]) -> list[AppSettingDomain]:
+        if not setting_ids:
+            return []
+        stmt = select(self.model).where(self.model.id.in_(setting_ids))
+        res = await self.session.execute(stmt)
+        return [self.to_domain(r) for r in res.scalars().all()]
+
     async def get_setting_by_id(self, setting_id: str) -> AppSettingDomain | None:
         stmt = select(self.model).where(self.model.id == setting_id)
         res = await self.session.execute(stmt)
         row = res.scalar_one_or_none()
         return self.to_domain(row) if row else None
 
-    async def upsert_setting(self, setting_id: str, data: dict[str, Any]) -> AppSettingDomain:
+    async def upsert_setting(
+        self, setting_id: str, data: dict[str, Any] | list[Any]
+    ) -> AppSettingDomain:
         now = datetime.now(timezone.utc)
         stmt = (
             insert(self.model)

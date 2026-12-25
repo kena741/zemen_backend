@@ -76,13 +76,30 @@ def _get_settings_service(db: AsyncSession) -> SettingsAdminService:
 @router.get(
     "/admin/settings",
     response_model=SettingsDataResponse,
+    response_model_exclude_none=True,
     operation_id="admin_settings_get",
-    summary="Fetch all app settings and active languages",
+    summary="Fetch app settings and active languages, optionally filtered by setting IDs",
 )
-@router.get("/settings", response_model=SettingsDataResponse, include_in_schema=False)
-async def get_settings(_: CanReadSettings, db: Db) -> SettingsDataResponse:
+@router.get(
+    "/settings",
+    response_model=SettingsDataResponse,
+    response_model_exclude_none=True,
+    include_in_schema=False,
+)
+async def get_settings(
+    db: Db,
+    id: list[str] | None = Query(
+        default=None,
+        description="Filter by app_settings id(s) (e.g. ?id=payment or ?id=payment,constant or ?id=payment&id=constant)",
+    ),
+    ids: list[str] | None = Query(
+        default=None,
+        description="Alias for id filter (e.g. ?ids=payment,constant)",
+    ),
+) -> SettingsDataResponse:
     service = _get_settings_service(db)
-    data = await service.get_settings()
+    filter_ids = (id or []) + (ids or [])
+    data = await service.get_settings(ids=filter_ids or None)
     return SettingsDataResponse.model_validate(data)
 
 
@@ -99,7 +116,7 @@ async def update_settings(
     db: Db,
 ) -> SettingsUpdateResponse:
     service = _get_settings_service(db)
-    payload = body.model_dump(exclude_unset=True)
+    payload = body.model_dump(exclude_unset=True, by_alias=True)
     res = await service.update_settings(payload=payload, ctx=ctx)
     return SettingsUpdateResponse(data=res)
 

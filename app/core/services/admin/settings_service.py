@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 
 from app.core.security.admin_deps import AdminContext
 from app.core.services.admin.audit_service import AdminAuditService
+from app.core.services.config_service import redact_secrets
 from app.domain.settings import (
     AppSettingDomain,
     CouponDomain,
@@ -31,9 +32,49 @@ SECTION_KEYS: dict[str, list[str]] = {
     "paymentSettings": ["payment", "paymentSettings"],
     "contactUs": ["contact_us", "contactUs"],
     "adminCommission": ["admin_commission", "adminCommission"],
+    "commissionTiers": ["commission_tiers", "commissionTiers"],
     "statusOptions": ["status", "statusOptions"],
     "constants": ["constant", "constants"],
 }
+
+# (response_dict_key, SECTION_KEYS_entry, default_value)
+_SECTION_DEFS: tuple[tuple[str, str, Any], ...] = (
+    ("app_settings", "appSettings", {}),
+    ("general_settings", "generalSettings", {}),
+    ("policy_settings", "policySettings", {}),
+    ("payment_settings", "paymentSettings", {}),
+    ("contact_us", "contactUs", {}),
+    ("admin_commission", "adminCommission", {}),
+    ("commission_tiers", "commissionTiers", {}),
+    ("status_options", "statusOptions", []),
+    ("constants", "constants", {}),
+)
+
+# Maps any accepted filter token (DB id, camelCase, or snake_case) -> response_dict_key
+_FILTER_ALIASES: dict[str, str] = {
+    **{resp_key: resp_key for resp_key, _, _ in _SECTION_DEFS},
+    **{
+        alias: resp_key
+        for resp_key, section_key, _ in _SECTION_DEFS
+        for alias in SECTION_KEYS[section_key]
+    },
+    "languages": "languages",
+    "language_settings": "language_settings",
+    "languageSettings": "language_settings",
+}
+
+
+def _normalize_filter_tokens(ids: list[str] | None) -> list[str]:
+    """Flatten repeated/comma-separated id query values while preserving order."""
+    if not ids:
+        return []
+    tokens: list[str] = []
+    for raw in ids:
+        for part in raw.split(","):
+            cleaned = part.strip()
+            if cleaned:
+                tokens.append(cleaned)
+    return tokens
 
 
 class SettingsAdminService:
@@ -55,31 +96,59 @@ class SettingsAdminService:
 
     # --- Platform App Settings ---
 
-    async def get_settings(self) -> dict[str, Any]:
-        all_rows = await self.app_settings_repo.list_all_settings()
-        row_map: dict[str, Any] = {r.id: r.data for r in all_rows}
+    async def get_settings(self, ids: list[str] | None = None) -> dict[str, Any]:
+        tokens = _normalize_filter_tokens(ids)
+        requested_keys: set[str] | None = None
+        if tokens:
+            requested_keys = {
+                _FILTER_ALIASES[tok] for tok in tokens if tok in _FILTER_ALIASES
+            }
 
-        languages = await self.language_repo.list_languages()
-
-        # Build response resolving aliases
-        def _get_section(keys: list[str], default: Any) -> Any:
+        def _get_section(row_map: dict[str, Any], keys: list[str], default: Any) -> Any:
             for k in keys:
                 if k in row_map:
-                    return row_map[k]
+                    return redact_secrets(row_map[k])
             return default
 
-        return {
-            "app_settings": _get_section(SECTION_KEYS["appSettings"], {}),
-            "general_settings": _get_section(SECTION_KEYS["generalSettings"], {}),
-            "policy_settings": _get_section(SECTION_KEYS["policySettings"], {}),
-            "payment_settings": _get_section(SECTION_KEYS["paymentSettings"], {}),
-            "contact_us": _get_section(SECTION_KEYS["contactUs"], {}),
-            "admin_commission": _get_section(SECTION_KEYS["adminCommission"], {}),
-            "status_options": _get_section(SECTION_KEYS["statusOptions"], []),
-            "constants": _get_section(SECTION_KEYS["constants"], {}),
-            "language_settings": languages,
-            "languages": languages,
-        }
+        if requested_keys is None:
+            all_rows = await self.app_settings_repo.list_all_settings()
+            row_map = {r.id: r.data for r in all_rows}
+            languages = await self.language_repo.list_languages()
+            result = {
+                resp_key: _get_section(row_map, SECTION_KEYS[section_key], default)
+                for resp_key, section_key, default in _SECTION_DEFS
+            }
+            result["language_settings"] = languages
+            result["languages"] = languages
+            return result
+
+        # Filtered fetch: only query requested DB rows and languages.
+        db_ids = [
+            db_id
+            for resp_key, section_key, _ in _SECTION_DEFS
+            if resp_key in requested_keys
+            for db_id in SECTION_KEYS[section_key]
+        ]
+        row_map: dict[str, Any] = {}
+        if db_ids:
+            rows = await self.app_settings_repo.list_settings_by_ids(db_ids)
+            row_map = {r.id: r.data for r in rows}
+
+        result: dict[str, Any] = {}
+        for resp_key, section_key, default in _SECTION_DEFS:
+            if resp_key in requested_keys:
+                result[resp_key] = _get_section(
+                    row_map, SECTION_KEYS[section_key], default
+                )
+
+        if "languages" in requested_keys or "language_settings" in requested_keys:
+            languages = await self.language_repo.list_languages()
+            if "language_settings" in requested_keys:
+                result["language_settings"] = languages
+            if "languages" in requested_keys:
+                result["languages"] = languages
+
+        return result
 
     async def update_settings(
         self,
@@ -88,9 +157,17 @@ class SettingsAdminService:
     ) -> dict[str, Any]:
         app_rows: list[AppSettingDomain] = []
 
-        # 1. Update app_settings sections
-        for section_field, aliases in SECTION_KEYS.items():
-            val = payload.get(section_field)
+        # 1. Update app_settings sections (accept camelCase, snake_case, or DB ids)
+        for resp_key, section_field, _ in _SECTION_DEFS:
+            aliases = SECTION_KEYS[section_field]
+            val = next(
+                (
+                    payload[k]
+                    for k in (section_field, resp_key, *aliases)
+                    if k in payload and payload[k] is not None
+                ),
+                None,
+            )
             if val is not None:
                 # Upsert primary DB key
                 primary_key = aliases[0]

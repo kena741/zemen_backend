@@ -159,6 +159,60 @@ async def test_get_app_setting_with_secret_redaction(client: AsyncClient, db_ses
 
 
 @pytest.mark.asyncio
+async def test_admin_settings_filter_by_ids_public_and_redacted(
+    client: AsyncClient, db_session: AsyncSession
+):
+    now = datetime.now(timezone.utc)
+    db_session.add_all(
+        [
+            AppSetting(
+                id="payment",
+                data={
+                    "chapa": {
+                        "enable": True,
+                        "isActive": True,
+                        "isSandbox": True,
+                        "publicKey": "CHAPUBK_TEST-12345",
+                        "secretKey": "CHASECK_TEST-SECRET999",
+                    },
+                    "telebirr": {"enable": False},
+                },
+                updated_at=now,
+            ),
+            AppSetting(
+                id="commission_tiers",
+                data={"bands": [{"fee": 500, "maxGross": 10000}], "currency": "ETB"},
+                updated_at=now,
+            ),
+            AppSetting(
+                id="constant",
+                data={"minimum_amount_withdraw": "15"},
+                updated_at=now,
+            ),
+        ]
+    )
+    await db_session.flush()
+
+    # Single id filter (public / non-admin caller)
+    resp = await client.get("/api/v1/admin/settings?id=payment")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert list(body.keys()) == ["paymentSettings"]
+    assert body["paymentSettings"]["chapa"]["enable"] is True
+    assert body["paymentSettings"]["chapa"]["isActive"] is True
+    assert body["paymentSettings"]["chapa"]["publicKey"] == "CHAPUBK_TEST-12345"
+    assert "secretKey" not in body["paymentSettings"]["chapa"]
+    assert body["paymentSettings"]["telebirr"] == {"enable": False}
+
+    # Multiple comma-separated ids filter
+    resp_multi = await client.get("/api/v1/admin/settings?ids=payment,commission_tiers")
+    assert resp_multi.status_code == 200
+    body_multi = resp_multi.json()
+    assert set(body_multi.keys()) == {"paymentSettings", "commissionTiers"}
+    assert body_multi["commissionTiers"]["currency"] == "ETB"
+
+
+@pytest.mark.asyncio
 async def test_get_app_setting_404(client: AsyncClient):
     resp = await client.get("/api/v1/config/settings/nonexistent_setting")
     assert resp.status_code == 404
@@ -185,4 +239,56 @@ async def test_get_mobile_config_when_present(client: AsyncClient, db_session: A
     data = resp.json()
     assert data["app_key"] == "customer_app"
     assert data["maintenance_mode"] is False
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_save_and_get_all_sections(admin_client):
+    client, _ = admin_client
+
+    payload = {
+        "appSettings": {"aboutAppZemenService": "<p>About Zemen</p>"},
+        "generalSettings": {"platformName": "Zemen Service"},
+        "policySettings": {
+            "privacyPolicy": "<p>Privacy</p>",
+            "termsAndConditions": "<p>Terms</p>",
+        },
+        "paymentSettings": {
+            "chapa": {"enable": True, "isActive": True, "publicKey": "CHAPUBK_123"}
+        },
+        "contactUs": {"email": "support@zemenservice.com", "phoneNumber": "+251941024355"},
+        "adminCommission": {"isFix": False, "value": "10", "active": True},
+        "commissionTiers": {"currency": "ETB", "bands": [{"fee": 500, "maxGross": 10000}]},
+        "statusOptions": [{"flag": "pending", "name": "Pending"}],
+        "constants": {"minimum_amount_withdraw": "15"},
+    }
+
+    post_resp = await client.post("/api/v1/admin/settings", json=payload)
+    assert post_resp.status_code == 200
+    saved_ids = {row["id"] for row in post_resp.json()["data"]["app_rows"]}
+    assert saved_ids == {
+        "settings",
+        "general",
+        "policy",
+        "payment",
+        "contact_us",
+        "admin_commission",
+        "commission_tiers",
+        "status",
+        "constant",
+    }
+
+    get_resp = await client.get("/api/v1/admin/settings")
+    assert get_resp.status_code == 200
+    body = get_resp.json()
+    assert body["appSettings"] == payload["appSettings"]
+    assert body["generalSettings"] == payload["generalSettings"]
+    assert body["policySettings"] == payload["policySettings"]
+    assert body["paymentSettings"] == payload["paymentSettings"]
+    assert body["contactUs"] == payload["contactUs"]
+    assert body["adminCommission"] == payload["adminCommission"]
+    assert body["commissionTiers"] == payload["commissionTiers"]
+    assert body["statusOptions"] == payload["statusOptions"]
+    assert body["constants"] == payload["constants"]
+    assert "languageSettings" in body
+    assert "languages" in body
 

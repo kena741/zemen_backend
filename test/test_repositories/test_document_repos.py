@@ -74,3 +74,26 @@ async def test_internal_document_repo_to_domain():
     assert domain.storage_path == "library/tos_2026.pdf"
     assert domain.preview_url == "https://cdn.example.com/tos.pdf"
 
+
+@pytest.mark.asyncio
+async def test_internal_document_repo_to_domain_legacy_null_fallback():
+    entity = AdminDocument(
+        id=uuid4(),
+        title=None,  # type: ignore[arg-type]
+        category=None,  # type: ignore[arg-type]
+        file_name=None,  # type: ignore[arg-type]
+        storage_path="library/legacy-doc.pdf",
+        mime_type=None,  # type: ignore[arg-type]
+        uploaded_by=None,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+
+    repo = AdminInternalDocumentRepository(RepoMockSession())  # type: ignore[arg-type]
+    domain = repo.to_domain(entity)
+
+    assert domain.file_name == "legacy-doc.pdf"
+    assert domain.title == "legacy-doc.pdf"
+    assert domain.category == "other"
+    assert domain.mime_type == "application/pdf"
+

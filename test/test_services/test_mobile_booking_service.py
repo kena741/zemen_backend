@@ -134,7 +134,7 @@ async def test_get_provider_monthly_earnings(mobile_booking_service, mock_bookin
     assert len(earnings) == 1
     assert earnings[0].total_earnings == 15000.0
     mock_booking_repo.get_monthly_earnings.assert_awaited_once_with(
-        provider_id=prov_id, year=2026
+        provider_id=prov_id, year=2026, include_archived=False
     )
 
 

@@ -156,7 +156,11 @@ class TestProviderBookingsService:
 
         earnings = await svc.get_monthly_earnings(pid, year=2026)
         assert earnings == []
-        booking_repo.get_monthly_earnings.assert_awaited_once_with(provider_id=pid, year=2026)
+        booking_repo.get_monthly_earnings.assert_awaited_once_with(
+            provider_id=pid,
+            year=2026,
+            include_archived=False,
+        )
 
     @pytest.mark.asyncio
     async def test_hold_and_service_proof_updates(self, repos):
@@ -172,3 +176,51 @@ class TestProviderBookingsService:
         proof = {"before": ["a.jpg"], "after": ["b.jpg"]}
         await svc.update_service_proof(pid, bid, proof)
         assert booking_repo.update_booking_fields.call_args.args[1]["service_proof"] == proof
+
+    @pytest.mark.asyncio
+    async def test_full_transition_flow_with_hold_extra_payment_and_approval(self, repos):
+        booking_repo, handyman_repo = repos
+        pid, bid = uuid4(), uuid4()
+        svc = ProviderBookingsService(booking_repo, handyman_repo)
+
+        transitions = [
+            ("pending", "accepted"),
+            ("accepted", "in_progress"),
+            ("in_progress", "hold"),
+            ("hold", "pending_extra_payment"),
+            ("pending_extra_payment", "pending_approval"),
+            ("pending_approval", "completed"),
+        ]
+        for current, target in transitions:
+            bk = _make_booking(pid, bid, status=current, otp="123456")
+            if current == "hold":
+                bk.hold_time = [{"held_at": datetime.now(timezone.utc).isoformat(), "reason": "Parts"}]
+            booking_repo.get_by_id.return_value = bk
+            booking_repo.update_booking_fields.return_value = _make_booking(pid, bid, status=target)
+
+            res = await svc.transition_status(
+                pid,
+                bid,
+                target,
+                otp="123456" if target == "completed" else None,
+            )
+            assert res.status == target
+
+        # Direct pending_extra_payment -> completed and back to in_progress are also allowed
+        for target in ("completed", "in_progress"):
+            booking_repo.get_by_id.return_value = _make_booking(
+                pid, bid, status="pending_extra_payment", otp="123456"
+            )
+            booking_repo.update_booking_fields.return_value = _make_booking(pid, bid, status=target)
+            res = await svc.transition_status(
+                pid,
+                bid,
+                target,
+                otp="123456" if target == "completed" else None,
+            )
+            assert res.status == target
+
+        # Invalid backward jump from pending_approval -> in_progress fails
+        booking_repo.get_by_id.return_value = _make_booking(pid, bid, status="pending_approval")
+        with pytest.raises(StateTransitionError):
+            await svc.transition_status(pid, bid, "in_progress")

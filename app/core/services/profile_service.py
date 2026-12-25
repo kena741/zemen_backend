@@ -253,9 +253,17 @@ async def archive_customer(db: AsyncSession, customer: Customer) -> Customer:
 
 
 async def archive_provider(db: AsyncSession, provider: Provider) -> Provider:
+    from app.persistence.sqlalchemy.models.catalog import Service
+    from sqlalchemy import update
+
     provider.archived_at = datetime.now(UTC)
     provider.active = False
     provider.updated_at = datetime.now(UTC)
+    await db.execute(
+        update(Service)
+        .where(Service.provider_id == provider.id)
+        .values(status=False, active=False)
+    )
     await db.flush()
     await db.refresh(provider)
     return provider

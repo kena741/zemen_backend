@@ -9,7 +9,12 @@ from uuid import UUID
 
 from app.core.services.booking_notifications import notify_booking_event
 from app.core.services.notification_service import NotificationService
-from app.domain.booking import BookingDomain, MonthlyEarningsDomain
+from app.domain.booking import (
+    BookingDomain,
+    MonthlyEarningsDomain,
+    PROVIDER_BOOKING_TRANSITIONS as PROVIDER_TRANSITIONS,
+    build_booking_transition_updates,
+)
 from app.domain.exceptions import (
     EntityNotFoundError,
     PermissionDeniedError,
@@ -20,15 +25,6 @@ from app.persistence.repositories.handyman_repo import HandymanRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
 from app.persistence.repositories.notification_repo import NotificationRepository
 
-PROVIDER_TRANSITIONS = {
-    "pending": {"accepted", "declined", "rejected"},
-    "accepted": {"on_the_way", "on_going", "in_progress"},
-    "on_the_way": {"on_going", "in_progress", "hold", "completed"},
-    "on_going": {"hold", "completed"},
-    "in_progress": {"hold", "completed"},
-    "hold": {"on_the_way", "on_going", "in_progress"},
-}
-
 _STATUS_NOTIFICATION_COPY: dict[str, tuple[str, str]] = {
     "accepted": ("Booking Accepted", "Your booking for {service} has been accepted."),
     "declined": ("Booking Declined", "Your booking for {service} was declined."),
@@ -37,6 +33,14 @@ _STATUS_NOTIFICATION_COPY: dict[str, tuple[str, str]] = {
     "on_going": ("Service In Progress", "Your booking for {service} is now in progress."),
     "in_progress": ("Service In Progress", "Your booking for {service} is now in progress."),
     "hold": ("Booking On Hold", "Your booking for {service} has been put on hold."),
+    "pending_extra_payment": (
+        "Extra Payment Required",
+        "Additional payment is requested for {service} before completion.",
+    ),
+    "pending_approval": (
+        "Completion Approval Pending",
+        "Your provider has finished {service} and is awaiting your approval.",
+    ),
     "completed": ("Booking Completed", "Your booking for {service} has been completed."),
 }
 
@@ -83,9 +87,16 @@ class ProviderBookingsService:
         return booking
 
     async def get_monthly_earnings(
-        self, provider_id: UUID, year: int | None = None
+        self,
+        provider_id: UUID,
+        year: int | None = None,
+        include_archived: bool = False,
     ) -> list[MonthlyEarningsDomain]:
-        return await self.booking_repo.get_monthly_earnings(provider_id=provider_id, year=year)
+        return await self.booking_repo.get_monthly_earnings(
+            provider_id=provider_id,
+            year=year,
+            include_archived=include_archived,
+        )
 
     async def _get_owned_booking(self, provider_id: UUID, booking_id: UUID) -> BookingDomain:
         booking = await self.booking_repo.get_by_id(booking_id)
@@ -115,32 +126,19 @@ class ProviderBookingsService:
                 f"Provider is not allowed to transition booking from '{current_status}' to '{target_status}'.",
             )
 
-        now = datetime.now(timezone.utc)
-        updates: dict[str, Any] = {"status": target_status}
-        if reason:
-            updates["reason"] = reason
+        if target_status == "completed" and booking.otp:
+            if not otp or otp.strip() != booking.otp.strip():
+                raise ValidationError("Invalid or missing completion OTP.")
 
-        if target_status in {"on_the_way", "on_going", "in_progress"}:
-            if current_status == "accepted":
-                updates["start_time"] = now
-            elif current_status == "hold":
-                hold_records = list(booking.hold_time or [])
-                if hold_records:
-                    last_hold = dict(hold_records[-1])
-                    last_hold["resumed_at"] = now.isoformat()
-                    hold_records[-1] = last_hold
-                    updates["hold_time"] = hold_records
-        elif target_status == "hold":
-            hold_records = list(booking.hold_time or [])
-            hold_records.append({"held_at": now.isoformat(), "reason": reason})
-            updates["hold_time"] = hold_records
-        elif target_status == "completed":
-            if booking.otp:
-                if not otp or otp.strip() != booking.otp.strip():
-                    raise ValidationError("Invalid or missing completion OTP.")
-            updates["end_time"] = now
-            updates["payment_status"] = "payment_completed"
-            updates["payment_completed"] = True
+        now = datetime.now(timezone.utc)
+        updates = build_booking_transition_updates(
+            booking,
+            current_status=current_status,
+            target_status=target_status,
+            now=now,
+            reason=reason,
+            mark_payment_completed=True,
+        )
 
         updated = await self.booking_repo.update_booking_fields(booking_id, updates)
         if not updated:

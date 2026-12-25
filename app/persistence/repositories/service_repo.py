@@ -6,12 +6,31 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from app.domain.catalog import ServiceDomain
 from app.persistence.repositories.base import BaseRepository
 from app.persistence.sqlalchemy.models.catalog import Category, Service, ServiceLike, SubCategory
 from app.persistence.sqlalchemy.models.identity import Provider
+from app.persistence.sqlalchemy.models.users import User
+
+
+def _public_visibility_filters() -> tuple[Any, ...]:
+    """Filters ensuring service, owning provider, and linked user are active and unarchived."""
+    return (
+        Service.is_archived.isnot(True),
+        Service.status.is_(True),
+        Service.active.is_(True),
+        Service.approved.is_(True),
+        Service.provider_id.isnot(None),
+        Provider.id.isnot(None),
+        Provider.active.is_(True),
+        Provider.archived_at.is_(None),
+        or_(
+            User.id.is_(None),
+            and_(User.is_active.is_(True), User.deleted_at.is_(None)),
+        ),
+    )
 
 
 class ServiceRepository(BaseRepository[Service, ServiceDomain]):
@@ -144,11 +163,9 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             .outerjoin(Category, Service.category_id == Category.id)
             .outerjoin(SubCategory, Service.sub_category_id == SubCategory.id)
             .outerjoin(Provider, Service.provider_id == Provider.id)
+            .outerjoin(User, Provider.user_id == User.id)
             .where(
-                Service.is_archived.isnot(True),
-                Service.status.is_(True),
-                Service.approved.is_(True),
-                Service.provider_id.isnot(None),
+                *_public_visibility_filters(),
                 func.lower(Service.service_name) != "sample service",
             )
         )
@@ -199,10 +216,9 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             .outerjoin(Category, Service.category_id == Category.id)
             .outerjoin(SubCategory, Service.sub_category_id == SubCategory.id)
             .outerjoin(Provider, Service.provider_id == Provider.id)
+            .outerjoin(User, Provider.user_id == User.id)
             .where(
-                Service.is_archived.isnot(True),
-                Service.status.is_(True),
-                Service.approved.is_(True),
+                *_public_visibility_filters(),
                 ServiceLike.user_id == user_id,
             )
             .order_by(Service.created_at.desc())
@@ -350,7 +366,12 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             )
         return items
 
-    async def get_by_id_enriched(self, service_id: UUID) -> ServiceDomain | None:
+    async def get_by_id_enriched(
+        self,
+        service_id: UUID,
+        *,
+        public_only: bool = False,
+    ) -> ServiceDomain | None:
         stmt = (
             select(
                 Service,
@@ -366,6 +387,10 @@ class ServiceRepository(BaseRepository[Service, ServiceDomain]):
             .outerjoin(Provider, Service.provider_id == Provider.id)
             .where(Service.id == service_id)
         )
+        if public_only:
+            stmt = stmt.outerjoin(User, Provider.user_id == User.id).where(
+                *_public_visibility_filters()
+            )
         res = await self.session.execute(stmt)
         row = res.first()
         if not row:

@@ -243,3 +243,38 @@ async def test_refund_on_decline_idempotency(lifecycle_service, mock_booking_rep
     result_idem = await lifecycle_service.refund_on_decline(booking_id, prov_id)
     assert result_idem["status"] == "already_refunded"
 
+
+@pytest.mark.asyncio
+async def test_provider_in_progress_hold_approval_and_extra_payment_transitions(
+    lifecycle_service, mock_booking_repo
+):
+    booking_id = uuid4()
+    prov_id = uuid4()
+
+    for current, target in (
+        ("accepted", "in_progress"),
+        ("in_progress", "hold"),
+        ("hold", "pending_extra_payment"),
+        ("pending_extra_payment", "pending_approval"),
+        ("pending_approval", "completed"),
+        ("in_progress", "pending_approval"),
+        ("pending_extra_payment", "completed"),
+    ):
+        mock_booking_repo.get_by_id.return_value = BookingDomain(
+            id=booking_id,
+            provider_id=prov_id,
+            status=current,
+        )
+        mock_booking_repo.update_booking_fields.return_value = BookingDomain(
+            id=booking_id,
+            provider_id=prov_id,
+            status=target,
+        )
+        res = await lifecycle_service.transition_status(
+            booking_id=booking_id,
+            actor_role="provider",
+            actor_id=prov_id,
+            new_status=target,
+        )
+        assert res.status == target
+

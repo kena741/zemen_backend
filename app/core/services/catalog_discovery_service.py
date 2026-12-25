@@ -73,8 +73,14 @@ class CatalogDiscoveryService:
         )
 
     async def get_service(self, service_id: UUID) -> ServiceDomain:
-        service = await self.service_repo.get_by_id_enriched(service_id)
-        if not service or service.is_archived or not service.approved:
+        service = await self.service_repo.get_by_id_enriched(service_id, public_only=True)
+        if (
+            not service
+            or service.is_archived
+            or not service.approved
+            or not service.status
+            or not service.active
+        ):
             raise EntityNotFoundError("Service", service_id)
         return service
 

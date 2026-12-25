@@ -62,7 +62,6 @@ def create_app() -> FastAPI:
             {"name": "Provider Offers", "description": "Provider custom service offer review and booking creation"},
             {"name": "Provider Handymen", "description": "Provider handyman personnel management"},
             {"name": "Provider Payment Methods", "description": "Provider payout bank and payment methods"},
-            {"name": "Bookings", "description": "booked_service reads / later lifecycle actions"},
             {"name": "Jobs", "description": "Shared job request detail lookup"},
             {"name": "Offers", "description": "Shared service offer lookup and booking linkage"},
             {"name": "Reviews", "description": "review_customer reads"},

@@ -7,7 +7,12 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from app.domain.booking import BookingDomain
+from app.domain.booking import (
+    BookingDomain,
+    CUSTOMER_BOOKING_TRANSITIONS as CUSTOMER_TRANSITIONS,
+    PROVIDER_BOOKING_TRANSITIONS as PROVIDER_TRANSITIONS,
+    build_booking_transition_updates,
+)
 from app.domain.exceptions import (
     EntityNotFoundError,
     PermissionDeniedError,
@@ -16,25 +21,6 @@ from app.domain.exceptions import (
 )
 from app.persistence.repositories.handyman_repo import HandymanRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
-
-# Allowed lifecycle state transitions by actor role
-PROVIDER_TRANSITIONS = {
-    "pending": {"accepted", "declined"},
-    "accepted": {"on_going", "in_progress"},
-    "on_going": {"hold", "completed"},
-    "in_progress": {"hold", "completed"},
-    "hold": {"on_going", "in_progress"},
-}
-
-CUSTOMER_TRANSITIONS = {
-    "pending": {"cancelled"},
-    "accepted": {"cancelled", "completed"},
-    "on_going": {"completed"},
-    "on_the_way": {"completed"},
-    "in_progress": {"completed"},
-    "hold": {"completed"},
-    "pending_approval": {"completed"},
-}
 
 
 class BookingLifecycleService:
@@ -89,39 +75,19 @@ class BookingLifecycleService:
         else:
             raise PermissionDeniedError("Unknown actor role.")
 
+        if new_status == "completed" and actor_role == "provider" and booking.otp:
+            if not otp or otp.strip() != booking.otp.strip():
+                raise ValidationError("Invalid or missing completion OTP.")
+
         now = datetime.now(timezone.utc)
-        updates: dict[str, Any] = {"status": new_status}
-
-        if reason:
-            updates["reason"] = reason
-
-        # Operational timestamp / timer updates
-        if new_status in {"on_going", "in_progress"}:
-            if current_status == "accepted":
-                updates["start_time"] = now
-            elif current_status == "hold":
-                # Resume from hold
-                hold_records = list(booking.hold_time or [])
-                if hold_records:
-                    last_hold = dict(hold_records[-1])
-                    last_hold["resumed_at"] = now.isoformat()
-                    hold_records[-1] = last_hold
-                    updates["hold_time"] = hold_records
-
-        elif new_status == "hold":
-            hold_records = list(booking.hold_time or [])
-            hold_records.append({"held_at": now.isoformat(), "reason": reason})
-            updates["hold_time"] = hold_records
-
-        elif new_status == "completed":
-            # OTP verification check if OTP was set on the booking (provider-initiated completion)
-            if actor_role == "provider" and booking.otp:
-                if not otp or otp.strip() != booking.otp.strip():
-                    raise ValidationError("Invalid or missing completion OTP.")
-            updates["end_time"] = now
-            if actor_role != "customer":
-                updates["payment_status"] = "payment_completed"
-                updates["payment_completed"] = True
+        updates = build_booking_transition_updates(
+            booking,
+            current_status=current_status,
+            target_status=new_status,
+            now=now,
+            reason=reason,
+            mark_payment_completed=(actor_role != "customer"),
+        )
 
         updated = await self.booking_repo.update_booking_fields(booking_id, updates)
         if not updated:

@@ -163,10 +163,9 @@ class TestCustomerBookingsService:
         assert sent["service_image"] == "https://example.com/clean.jpg"
         assert sent["price"] == Decimal("1000.00")
         assert sent["sub_total"] == Decimal("1800.00")
-        # 1800 - 100 = 1700; 15% VAT = 255.00; total = 1955.00
-        assert sent["total_amount"] == Decimal("1955.00")
-        assert len(sent["tax_list"]) == 1
-        assert sent["tax_list"][0]["amount"] == 255.0
+        # 1800 - 100 = 1700; country taxes currently disabled -> total = 1700.00
+        assert sent["total_amount"] == Decimal("1700.00")
+        assert sent["tax_list"] == []
         assert sent["coupon"] == "SAVE100"
         assert sent["status"] == "pending"
         assert sent["payment_status"] == "pending_payment"

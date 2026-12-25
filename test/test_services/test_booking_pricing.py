@@ -4,16 +4,22 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
+
+import pytest
 
 from app.core.services.customer.booking_pricing import (
     BookingPriceBreakdown,
     build_service_details_snapshot,
+    calculate_booking_breakdown,
+    calculate_taxes,
     compute_discounted_unit_price,
     compute_prepayment_due,
     compute_recurring_period,
 )
 from app.domain.catalog import ServiceDomain
+from app.domain.finance import CountryTaxDomain
 
 
 def test_compute_discounted_unit_price():
@@ -80,3 +86,50 @@ def test_build_service_details_snapshot():
     assert snap["fullTotalAmount"] == 400.0
     assert snap["prePaymentAmount"] == 100.0
     assert snap["remainingAmount"] == 300.0
+
+
+@pytest.mark.asyncio
+async def test_country_taxes_disabled_for_200_with_10_percent_prepayment():
+    tax_repo = MagicMock()
+    tax_repo.list_all_taxes = AsyncMock(
+        return_value=[
+            CountryTaxDomain(
+                id=5,
+                name="VAT",
+                country="Ethiopia",
+                value=15.0,
+                type="percentage",
+                is_fix=False,
+                active=True,
+            )
+        ]
+    )
+    coupon_repo = MagicMock()
+
+    taxes, total_tax = await calculate_taxes(Decimal("200.00"), tax_repo, "ethiopia")
+    assert taxes == []
+    assert total_tax == Decimal("0.00")
+
+    svc = ServiceDomain(
+        id=uuid4(),
+        provider_id=uuid4(),
+        service_name="Test Service",
+        price=200.0,
+        pre_payment=True,
+        pre_payment_percent=10.0,
+    )
+    breakdown = await calculate_booking_breakdown(
+        service=svc,
+        quantity=1,
+        coupon_code=None,
+        booking_address={"city": "Addis Ababa", "country": "Ethiopia"},
+        coupon_repo=coupon_repo,
+        tax_repo=tax_repo,
+        now=datetime.now(timezone.utc),
+    )
+    assert breakdown.total_tax == Decimal("0.00")
+    assert breakdown.tax_list == []
+    assert breakdown.full_total == Decimal("200.00")
+    assert breakdown.due_now == Decimal("20.00")
+    assert breakdown.pre_payment_amount == Decimal("20.00")
+    assert breakdown.remaining_amount == Decimal("180.00")

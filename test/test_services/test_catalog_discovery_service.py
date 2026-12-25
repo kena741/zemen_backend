@@ -114,6 +114,34 @@ async def test_get_service_not_found_or_unapproved(discovery_service, mock_servi
     with pytest.raises(EntityNotFoundError):
         await discovery_service.get_service(unapproved.id)
 
+    inactive_status = ServiceDomain(
+        id=uuid4(),
+        provider_id=uuid4(),
+        service_name="Inactive Status",
+        price=100.0,
+        approved=True,
+        status=False,
+        active=True,
+        is_archived=False,
+    )
+    mock_service_repo.get_by_id_enriched.return_value = inactive_status
+    with pytest.raises(EntityNotFoundError):
+        await discovery_service.get_service(inactive_status.id)
+
+    inactive_active = ServiceDomain(
+        id=uuid4(),
+        provider_id=uuid4(),
+        service_name="Inactive Flag",
+        price=100.0,
+        approved=True,
+        status=True,
+        active=False,
+        is_archived=False,
+    )
+    mock_service_repo.get_by_id_enriched.return_value = inactive_active
+    with pytest.raises(EntityNotFoundError):
+        await discovery_service.get_service(inactive_active.id)
+
 
 @pytest.mark.asyncio
 async def test_toggle_like_service(discovery_service, mock_service_repo):

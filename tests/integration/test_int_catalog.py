@@ -235,6 +235,67 @@ async def test_list_services_only_approved_and_active(client, seed_service):
 
 
 @pytest.mark.asyncio
+async def test_list_and_get_services_exclude_inactive_or_archived_provider_and_user(
+    client, db_session, seed_provider, seed_service
+):
+    """Active services of inactive/archived providers or inactive/deleted users must not be visible."""
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+    from app.persistence.sqlalchemy.models.users import User
+
+    # 1. Active provider & active user -> visible
+    prov_ok, _, _, _ = await seed_provider(active=True, activation_paid=True)
+    svc_ok = await seed_service(provider_id=prov_ok.id, service_name="Visible Svc", approved=True)
+
+    # 2. Inactive provider (active=False) -> hidden even if service is active/approved
+    prov_inactive, _, _, _ = await seed_provider(active=False, activation_paid=True)
+    svc_prov_inactive = await seed_service(
+        provider_id=prov_inactive.id, service_name="Inactive Prov Svc", approved=True
+    )
+
+    # 3. Pre-archived provider (archived_at set) -> hidden even if service flags stayed active
+    prov_arch, _, _, _ = await seed_provider(
+        active=True, activation_paid=True, archived_at=datetime.now(timezone.utc)
+    )
+    svc_prov_arch = await seed_service(
+        provider_id=prov_arch.id, service_name="Archived Prov Svc", approved=True
+    )
+
+    # 4. Inactive linked User (is_active=False) -> hidden
+    prov_inactive_user, uid_inactive, _, _ = await seed_provider(active=True, activation_paid=True)
+    svc_user_inactive = await seed_service(
+        provider_id=prov_inactive_user.id, service_name="Inactive User Svc", approved=True
+    )
+    await db_session.execute(
+        update(User).where(User.id == uid_inactive).values(is_active=False)
+    )
+
+    # 5. Soft-deleted linked User (deleted_at set) -> hidden
+    prov_deleted_user, uid_deleted, _, _ = await seed_provider(active=True, activation_paid=True)
+    svc_user_deleted = await seed_service(
+        provider_id=prov_deleted_user.id, service_name="Deleted User Svc", approved=True
+    )
+    await db_session.execute(
+        update(User).where(User.id == uid_deleted).values(deleted_at=datetime.now(timezone.utc))
+    )
+    await db_session.flush()
+
+    resp = await client.get("/api/v1/catalog/services")
+    assert resp.status_code == 200
+    ids = {i["id"] for i in resp.json()["items"]}
+    assert str(svc_ok.id) in ids
+    for hidden_id in (
+        svc_prov_inactive.id,
+        svc_prov_arch.id,
+        svc_user_inactive.id,
+        svc_user_deleted.id,
+    ):
+        assert str(hidden_id) not in ids
+        detail = await client.get(f"/api/v1/catalog/services/{hidden_id}")
+        assert detail.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_list_services_filtered_by_category(client, seed_service, seed_category, seed_subcategory):
     """categoryId filter returns only matching services."""
     cat = await seed_category(name="Plumbing")

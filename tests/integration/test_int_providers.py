@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 # ---------------------------------------------------------------------------
@@ -570,4 +571,58 @@ async def test_provider_services_crud(provider_client, seed_category, seed_subca
     # 6. Verify service is archived (no longer returned in active list)
     active_services = (await client.get("/api/v1/providers/me/services")).json()
     assert svc_id not in [s["id"] for s in active_services]
+
+
+@pytest.mark.asyncio
+async def test_archive_provider_marks_services_inactive_and_hides_from_customers(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    seed_provider,
+    seed_service,
+    seed_admin,
+):
+    from app.persistence.sqlalchemy.models.catalog import Service
+
+    # 1. Self-archive via DELETE /api/v1/providers/me
+    prov1, _, _, token1 = await seed_provider(activation_paid=True)
+    svc1 = await seed_service(provider_id=prov1.id, service_name="Self Archive Svc", approved=True)
+
+    list_before = await client.get("/api/v1/catalog/services")
+    assert str(svc1.id) in [s["id"] for s in list_before.json()["items"]]
+
+    arch_self = await client.delete(
+        "/api/v1/providers/me",
+        headers={"Authorization": f"Bearer {token1}"},
+    )
+    assert arch_self.status_code == 200, arch_self.text
+
+    await db_session.refresh(svc1)
+    assert svc1.status is False
+    assert svc1.active is False
+
+    list_after_self = await client.get("/api/v1/catalog/services")
+    assert str(svc1.id) not in [s["id"] for s in list_after_self.json()["items"]]
+    detail_after_self = await client.get(f"/api/v1/catalog/services/{svc1.id}")
+    assert detail_after_self.status_code == 404
+
+    # 2. Admin-archive via PATCH /api/v1/admin/providers/{id}
+    _, _, _, admin_token = await seed_admin()
+    prov2, _, _, _ = await seed_provider(activation_paid=True)
+    svc2 = await seed_service(provider_id=prov2.id, service_name="Admin Archive Svc", approved=True)
+
+    arch_admin = await client.patch(
+        f"/api/v1/admin/providers/{prov2.id}",
+        json={"action": "archive"},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert arch_admin.status_code == 200, arch_admin.text
+
+    await db_session.refresh(svc2)
+    assert svc2.status is False
+    assert svc2.active is False
+
+    list_after_admin = await client.get("/api/v1/catalog/services")
+    assert str(svc2.id) not in [s["id"] for s in list_after_admin.json()["items"]]
+    detail_after_admin = await client.get(f"/api/v1/catalog/services/{svc2.id}")
+    assert detail_after_admin.status_code == 404
 

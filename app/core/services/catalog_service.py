@@ -1,14 +1,16 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.persistence.sqlalchemy.models import (
     Category,
     Document,
+    Provider,
     Service,
     SubCategory,
     SubCategoryDocument,
+    User,
 )
 
 
@@ -62,7 +64,22 @@ async def list_services(
 ) -> list[Service]:
     stmt = select(Service).where(Service.is_archived.is_not(True))
     if approved_only:
-        stmt = stmt.where(Service.approved.is_(True), Service.status.is_(True))
+        stmt = (
+            stmt.outerjoin(Provider, Service.provider_id == Provider.id)
+            .outerjoin(User, Provider.user_id == User.id)
+            .where(
+                Service.approved.is_(True),
+                Service.status.is_(True),
+                Service.active.is_(True),
+                Provider.id.is_not(None),
+                Provider.active.is_(True),
+                Provider.archived_at.is_(None),
+                or_(
+                    User.id.is_(None),
+                    and_(User.is_active.is_(True), User.deleted_at.is_(None)),
+                ),
+            )
+        )
     if category_id is not None:
         stmt = stmt.where(Service.category_id == category_id)
     if provider_id is not None:

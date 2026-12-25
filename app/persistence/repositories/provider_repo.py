@@ -210,8 +210,14 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             .returning(self.model)
         )
         res = await self.session.execute(stmt)
-        await self.session.flush()
         updated = res.scalar_one_or_none()
+        if updated is not None and should_archive:
+            await self.session.execute(
+                update(Service)
+                .where(Service.provider_id == provider_id)
+                .values(status=False, active=False)
+            )
+        await self.session.flush()
         return self.to_domain(updated) if updated else None
 
     async def count_services_by_provider(self) -> dict[str, int]:

@@ -174,6 +174,52 @@ def test_create_internal_document_endpoint(api_client, super_admin_context):
         assert doc["fileName"] == "agreement.pdf"
 
 
+def test_create_internal_document_multipart_endpoint(api_client, super_admin_context):
+    doc_id = uuid4()
+    mock_doc = AdminInternalDocumentDomain(
+        id=doc_id,
+        title="Compliance Manual",
+        category="policy",
+        file_name="manual.pdf",
+        storage_path="library/manual.pdf",
+        preview_url="https://storage.googleapis.com/admin-documents/library/manual.pdf?sig=1",
+    )
+
+    with patch("app.api.v1.routers.admin.documents.storage_service") as mock_storage, patch(
+        "app.api.v1.routers.admin.documents._get_document_service"
+    ) as mock_get_svc:
+        mock_storage.upload_bytes_async = AsyncMock(return_value="https://storage.googleapis.com/admin-documents/library/manual.pdf")
+        mock_svc = mock_get_svc.return_value
+        mock_svc.create_internal_document = AsyncMock(return_value=mock_doc)
+
+        db = ApiTestDbSession()
+        client = api_client(admin_context=super_admin_context, db_session=db)
+        res = client.post(
+            "/api/v1/admin/internal-documents",
+            data={"title": "Compliance Manual", "category": "policy"},
+            files={"file": ("manual.pdf", b"%PDF-1.4\n...", "application/pdf")},
+        )
+
+        assert res.status_code == 201
+        doc = res.json()["document"]
+        assert doc["id"] == str(doc_id)
+        assert doc["title"] == "Compliance Manual"
+        assert doc["fileName"] == "manual.pdf"
+        mock_storage.upload_bytes_async.assert_awaited_once()
+        mock_svc.create_internal_document.assert_awaited_once()
+
+
+def test_create_internal_document_multipart_rejects_non_pdf(api_client, super_admin_context):
+    db = ApiTestDbSession()
+    client = api_client(admin_context=super_admin_context, db_session=db)
+    res = client.post(
+        "/api/v1/admin/internal-documents",
+        data={"title": "Not a PDF", "category": "other"},
+        files={"file": ("image.png", b"\x89PNG\r\n", "image/png")},
+    )
+    assert res.status_code == 422
+
+
 def test_delete_internal_document_endpoint(api_client, super_admin_context):
     doc_id = uuid4()
 

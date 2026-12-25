@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.api.v1.schemas.admin.requests.documents import (
     CreateDocumentTypeRequest,
@@ -21,13 +24,20 @@ from app.api.v1.schemas.admin.responses.documents import (
     DocumentTypeResponseItem,
     DocumentTypeSingleResponse,
 )
+from app.config import settings
 from app.core.security.admin_deps import AdminContext, require_admin_permission
 from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.document_service import DocumentAdminService
+from app.core.storage.gcs import storage_service
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
 from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.internal_document_repo import AdminInternalDocumentRepository
 from app.persistence.sqlalchemy.deps import get_db
+
+logger = logging.getLogger(__name__)
+
+_ADMIN_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024  # 10 MB
+_ALLOWED_CATEGORIES = {"agreement", "policy", "other"}
 
 router = APIRouter(prefix="/admin", tags=["admin-documents"])
 
@@ -154,9 +164,9 @@ async def delete_document_type_path(
     operation_id="admin_internal_documents_list",
     summary="List internal documents library with preview URLs",
 )
-async def list_internal_documents(_: CanReadDocuments, db: Db) -> AdminInternalDocumentListResponse:
+async def list_internal_documents(ctx: CanReadDocuments, db: Db) -> AdminInternalDocumentListResponse:
     service = _get_document_service(db)
-    items = await service.list_internal_documents()
+    items = await service.list_internal_documents(ctx=ctx)
     return AdminInternalDocumentListResponse(
         documents=[AdminInternalDocumentResponseItem.model_validate(i) for i in items]
     )
@@ -167,14 +177,109 @@ async def list_internal_documents(_: CanReadDocuments, db: Db) -> AdminInternalD
     response_model=AdminInternalDocumentSingleResponse,
     status_code=status.HTTP_201_CREATED,
     operation_id="admin_internal_documents_create",
-    summary="Create or register uploaded internal document record",
+    summary="Upload or register an internal document record",
 )
 async def create_internal_document(
-    body: CreateInternalDocumentRequest,
+    request: Request,
     ctx: CanWriteDocuments,
     db: Db,
 ) -> AdminInternalDocumentSingleResponse:
     service = _get_document_service(db)
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        raw_title = form.get("title")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        if not title:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="title is required",
+            )
+
+        raw_category = form.get("category")
+        category = (raw_category.strip() if isinstance(raw_category, str) and raw_category.strip() else "other")
+        if category not in _ALLOWED_CATEGORIES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"category must be one of: {', '.join(sorted(_ALLOWED_CATEGORIES))}",
+            )
+
+        file_field = form.get("file")
+        if not isinstance(file_field, StarletteUploadFile):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="file is required",
+            )
+
+        file_name = (file_field.filename or "document.pdf").strip() or "document.pdf"
+        file_mime = (file_field.content_type or "").lower()
+        is_pdf_mime = file_mime in {"application/pdf", "application/x-pdf"}
+        is_generic_pdf = file_mime in {"", "application/octet-stream"} and file_name.lower().endswith(".pdf")
+        if not (is_pdf_mime or is_generic_pdf):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Only PDF files are supported",
+            )
+
+        content = await file_field.read()
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Uploaded file is empty",
+            )
+        if len(content) > _ADMIN_DOCUMENT_MAX_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="File exceeds maximum allowed size of 10MB",
+            )
+
+        dest_path = f"library/{uuid4()}.pdf"
+        await storage_service.upload_bytes_async(
+            data=content,
+            destination_path=dest_path,
+            bucket_name=settings.GCS_ADMIN_DOCS_BUCKET,
+            content_type="application/pdf",
+        )
+        try:
+            created = await service.create_internal_document(
+                title=title,
+                file_name=file_name,
+                storage_path=dest_path,
+                category=category,
+                mime_type="application/pdf",
+                ctx=ctx,
+            )
+        except Exception:
+            try:
+                await storage_service.delete_file_async(
+                    destination_path=dest_path,
+                    bucket_name=settings.GCS_ADMIN_DOCS_BUCKET,
+                )
+            except Exception as cleanup_exc:
+                logger.warning("Failed to clean up GCS object '%s': %s", dest_path, cleanup_exc)
+            raise
+
+        return AdminInternalDocumentSingleResponse(
+            document=AdminInternalDocumentResponseItem.model_validate(created)
+        )
+
+    try:
+        raw_body = await request.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid JSON payload",
+        ) from exc
+
+    try:
+        body = CreateInternalDocumentRequest.model_validate(raw_body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.errors(),
+        ) from exc
+
     created = await service.create_internal_document(
         title=body.title,
         file_name=body.file_name,
@@ -196,11 +301,11 @@ async def create_internal_document(
 )
 async def get_internal_document(
     document_id: UUID,
-    _: CanReadDocuments,
+    ctx: CanReadDocuments,
     db: Db,
 ) -> AdminInternalDocumentSingleResponse:
     service = _get_document_service(db)
-    doc = await service.get_internal_document(doc_id=document_id)
+    doc = await service.get_internal_document(doc_id=document_id, ctx=ctx)
     return AdminInternalDocumentSingleResponse(
         document=AdminInternalDocumentResponseItem.model_validate(doc)
     )

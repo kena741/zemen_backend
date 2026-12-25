@@ -16,13 +16,20 @@ class AdminInternalDocumentRepository(BaseRepository[AdminDocument, AdminInterna
     model = AdminDocument
 
     def to_domain(self, entity: AdminDocument, preview_url: str | None = None) -> AdminInternalDocumentDomain:
+        fallback_name = (
+            entity.storage_path.rsplit("/", 1)[-1]
+            if entity.storage_path
+            else "document.pdf"
+        )
+        file_name = entity.file_name or fallback_name
+        title = entity.title or file_name
         return AdminInternalDocumentDomain(
             id=entity.id,
-            title=entity.title,
-            category=entity.category,
-            file_name=entity.file_name,
+            title=title,
+            category=entity.category or "other",
+            file_name=file_name,
             storage_path=entity.storage_path,
-            mime_type=entity.mime_type,
+            mime_type=entity.mime_type or "application/pdf",
             uploaded_by=entity.uploaded_by,
             preview_url=preview_url,
             created_at=entity.created_at,

@@ -1067,3 +1067,119 @@ async def test_admin_send_temporary_password_sms_and_502_on_failure(
         assert no_phone_resp.status_code == 400
     finally:
         set_sms_provider(prev_provider)
+
+
+@pytest.mark.asyncio
+async def test_admin_internal_documents_e2e_crud_and_upload(
+    admin_client,
+    db_session: AsyncSession,
+):
+    from unittest.mock import AsyncMock, patch
+    from app.persistence.sqlalchemy.models.document import AdminDocument
+
+    client, _ = admin_client
+
+    with patch(
+        "app.core.storage.gcs.GCSStorageService.upload_bytes_async",
+        new_callable=AsyncMock,
+        return_value="https://storage.googleapis.com/admin-documents/library/uploaded.pdf",
+    ) as mock_upload, patch(
+        "app.core.storage.gcs.GCSStorageService.generate_signed_url_async",
+        new_callable=AsyncMock,
+        return_value="https://storage.googleapis.com/admin-documents/library/signed.pdf?X-Goog-Signature=abc",
+    ) as mock_sign, patch(
+        "app.core.storage.gcs.GCSStorageService.delete_file_async",
+        new_callable=AsyncMock,
+        return_value=True,
+    ) as mock_del_file:
+        # 1. Multipart PDF upload
+        upload_resp = await client.post(
+            "/api/v1/admin/internal-documents",
+            data={"title": "Provider Code of Conduct", "category": "policy"},
+            files={"file": ("conduct.pdf", b"%PDF-1.4 sample content", "application/pdf")},
+        )
+        assert upload_resp.status_code == 201, upload_resp.text
+        created = upload_resp.json()["document"]
+        doc_id = created["id"]
+        assert created["title"] == "Provider Code of Conduct"
+        assert created["category"] == "policy"
+        assert created["fileName"] == "conduct.pdf"
+        assert created["storagePath"].startswith("library/")
+        assert created["storagePath"].endswith(".pdf")
+        assert created["previewUrl"] == (
+            "https://storage.googleapis.com/admin-documents/library/signed.pdf?X-Goog-Signature=abc"
+        )
+        mock_upload.assert_awaited_once()
+        mock_sign.assert_awaited()
+
+        # 2. JSON create (backward-compatible)
+        json_resp = await client.post(
+            "/api/v1/admin/internal-documents",
+            json={
+                "title": "Service Agreement",
+                "category": "agreement",
+                "fileName": "agreement.pdf",
+                "storagePath": "library/agreement.pdf",
+            },
+        )
+        assert json_resp.status_code == 201, json_resp.text
+        json_doc_id = json_resp.json()["document"]["id"]
+
+        # 3. List internal documents
+        list_resp = await client.get("/api/v1/admin/internal-documents")
+        assert list_resp.status_code == 200, list_resp.text
+        docs = list_resp.json()["documents"]
+        ids = [d["id"] for d in docs]
+        assert doc_id in ids
+        assert json_doc_id in ids
+
+        # 4. Get by ID + 404 on unknown
+        get_resp = await client.get(f"/api/v1/admin/internal-documents/{doc_id}")
+        assert get_resp.status_code == 200, get_resp.text
+        assert get_resp.json()["document"]["id"] == doc_id
+
+        missing_resp = await client.get(f"/api/v1/admin/internal-documents/{uuid4()}")
+        assert missing_resp.status_code == 404
+
+        # 5. Delete removes DB record and GCS object
+        del_resp = await client.delete(f"/api/v1/admin/internal-documents/{doc_id}")
+        assert del_resp.status_code == 200, del_resp.text
+        assert del_resp.json() == {"ok": True}
+        mock_del_file.assert_awaited_once()
+
+        after_del = await client.get(f"/api/v1/admin/internal-documents/{doc_id}")
+        assert after_del.status_code == 404
+
+        # Verify DB row is actually gone
+        from uuid import UUID
+
+        row = await db_session.get(AdminDocument, UUID(json_doc_id))
+        assert row is not None
+        deleted_row = await db_session.get(AdminDocument, UUID(doc_id))
+        assert deleted_row is None
+
+
+@pytest.mark.asyncio
+async def test_admin_document_types_e2e_crud(admin_client):
+    client, _ = admin_client
+
+    create_resp = await client.post(
+        "/api/v1/admin/documents",
+        json={"name": "Trade Certificate", "active": True, "description": "Trade license"},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    doc = create_resp.json()["data"]
+    doc_id = doc["id"]
+    assert doc["name"] == "Trade Certificate"
+
+    patch_resp = await client.patch(
+        f"/api/v1/admin/documents/{doc_id}",
+        json={"name": "Updated Trade Certificate", "active": False},
+    )
+    assert patch_resp.status_code == 200, patch_resp.text
+    assert patch_resp.json()["data"]["name"] == "Updated Trade Certificate"
+    assert patch_resp.json()["data"]["active"] is False
+
+    del_resp = await client.delete(f"/api/v1/admin/documents/{doc_id}")
+    assert del_resp.status_code == 200, del_resp.text
+    assert del_resp.json() == {"ok": True}

@@ -218,6 +218,22 @@ class GCSStorageService:
             content_type,
         )
 
+    async def generate_signed_url_async(
+        self,
+        destination_path: str,
+        bucket_name: str | None = None,
+        expiration_minutes: int = 60,
+        http_method: str = "GET",
+    ) -> str:
+        """Generate a presigned V4 URL asynchronously without blocking the event loop."""
+        return await asyncio.to_thread(
+            self.generate_signed_url,
+            destination_path,
+            bucket_name,
+            expiration_minutes,
+            http_method,
+        )
+
     async def delete_file_async(
         self,
         destination_path: str,

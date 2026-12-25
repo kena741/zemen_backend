@@ -20,7 +20,7 @@ from app.persistence.repositories.mobile_booking_repo import MobileBookingReposi
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.deps import get_db
 
-router = APIRouter(prefix="/bookings", tags=["Bookings"])
+router = APIRouter(prefix="/bookings", tags=["Bookings"], include_in_schema=False)
 
 
 def get_mobile_booking_service(

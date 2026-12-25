@@ -417,3 +417,127 @@ async def test_customer_booking_notifications_wait_for_payment_except_post_job(
         ("provider", "booking_created"),
         ("provider", "booking_payment_received"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_customer_price_200_prepayment_10_percent_with_taxes_disabled(
+    customer_client,
+    db_session: AsyncSession,
+    seed_provider,
+    seed_service,
+    monkeypatch,
+):
+    from app.core.services import chapa_client
+    from app.core.services.chapa_client import ChapaInitializeResult, ChapaVerifyResult
+    from app.persistence.sqlalchemy.models.config import CountryTax
+
+    ac, cust = customer_client
+    prov, _, _, _ = await seed_provider(activation_paid=True)
+    svc = await seed_service(
+        provider_id=prov.id,
+        price=Decimal("200.00"),
+        pre_payment=True,
+        pre_payment_percent=10.0,
+    )
+
+    # Seed active country taxes (VAT 15%, Service 6.5%) + Chapa 2.5% fee
+    now = datetime.now(timezone.utc)
+    db_session.add_all(
+        [
+            CountryTax(id=991001, created_at=now, active=True, country="Ethiopia", name="Chapa", value=Decimal("2.5"), is_fix=False, type="percentage"),
+            CountryTax(id=991002, created_at=now, active=True, country="Ethiopia", name="Service", value=Decimal("6.5"), is_fix=False, type="percentage"),
+            CountryTax(id=991003, created_at=now, active=True, country="Ethiopia", name="VAT", value=Decimal("15"), is_fix=False, type="percentage"),
+        ]
+    )
+    await db_session.flush()
+
+    # 1. Create booking -> country taxes skipped, initial due = 20.00, remaining = 180.00
+    create_resp = await ac.post(
+        "/api/v1/customers/me/bookings",
+        json={
+            "serviceId": str(svc.id),
+            "bookingDate": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "bookingAddress": {"city": "Addis Ababa", "country": "Ethiopia"},
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    bk = create_resp.json()
+    assert float(bk["subTotal"]) == 200.0
+    assert float(bk["totalAmount"]) == 20.0
+    assert bk["taxList"] == []
+    assert bk["serviceDetails"]["fullTotalAmount"] == 200.0
+    assert bk["serviceDetails"]["prePaymentAmount"] == 20.0
+    assert bk["serviceDetails"]["remainingAmount"] == 180.0
+
+    # 2. Chapa checkout charges: initial = 20.00 + 2.5% (0.50) = 20.50; remaining = 180.00 + 2.5% (4.50) = 184.50
+    chapa_amounts: list[Decimal] = []
+
+    async def fake_init(**kwargs):
+        chapa_amounts.append(Decimal(str(kwargs["amount"])))
+        return ChapaInitializeResult(
+            tx_ref=kwargs["tx_ref"],
+            checkout_url="https://checkout.chapa.co/test",
+            status="success",
+            message="Hosted Link",
+        )
+
+    async def fake_verify(tx_ref, http=None):
+        return ChapaVerifyResult(tx_ref=tx_ref, amount=chapa_amounts[-1], currency="ETB", raw_status="success")
+
+    monkeypatch.setattr(chapa_client, "initialize_transaction", fake_init)
+    monkeypatch.setattr(chapa_client, "verify_tx_ref", fake_verify)
+
+    init_chapa = await ac.post("/api/v1/payments/chapa/initialize", json={"bookingId": bk["id"]})
+    assert init_chapa.status_code == 200, init_chapa.text
+    assert chapa_amounts[-1] == Decimal("20.50")
+
+    verify_init = await ac.post(
+        "/api/v1/payments/chapa/verify",
+        json={"txRef": init_chapa.json()["txRef"], "bookingId": bk["id"]},
+    )
+    assert verify_init.status_code == 200, verify_init.text
+
+    rem_chapa = await ac.post(
+        "/api/v1/payments/chapa/initialize",
+        json={"bookingId": bk["id"], "remainingBalance": True},
+    )
+    assert rem_chapa.status_code == 200, rem_chapa.text
+    assert chapa_amounts[-1] == Decimal("184.50")
+
+    verify_rem = await ac.post(
+        "/api/v1/payments/chapa/verify",
+        json={
+            "txRef": rem_chapa.json()["txRef"],
+            "bookingId": bk["id"],
+            "remainingBalance": True,
+        },
+    )
+    assert verify_rem.status_code == 200, verify_rem.text
+
+    # 3. Wallet payments (no Chapa gateway fee): initial = 20.00, remaining = 180.00
+    create_w = await ac.post(
+        "/api/v1/customers/me/bookings",
+        json={
+            "serviceId": str(svc.id),
+            "bookingDate": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            "bookingAddress": {"city": "Addis Ababa", "country": "Ethiopia"},
+        },
+    )
+    assert create_w.status_code == 201
+    bk_w_id = create_w.json()["id"]
+
+    cust.wallet_amount = Decimal("500.00")
+    await db_session.flush()
+
+    w1 = await ac.post(f"/api/v1/customers/me/bookings/{bk_w_id}/pay-wallet")
+    assert w1.status_code == 200
+    assert float(w1.json()["amount"]) == 20.0
+    assert w1.json()["newBalance"] == 480.0
+
+    w2 = await ac.post(
+        f"/api/v1/customers/me/bookings/{bk_w_id}/pay-wallet",
+        json={"remainingBalance": True},
+    )
+    assert w2.status_code == 200
+    assert float(w2.json()["amount"]) == 180.0
+    assert w2.json()["newBalance"] == 300.0

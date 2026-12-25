@@ -916,10 +916,10 @@ async def _step6_recurring_coupon_tax_extra_payout_and_refund_flow(
     rec_bk = (await db_session.execute(select(BookedService).where(BookedService.id == rec_id))).scalar_one()
     assert rec_bk.current_period_start is not None
     assert rec_bk.current_period_end is not None
-    assert Decimal(str(rec_bk.total_amount)) == Decimal("828.00")
+    assert Decimal(str(rec_bk.total_amount)) == Decimal("720.00")
 
     rec_pay = await _chapa_pay_and_verify_booking(client, customer=env.customer, booking_id=rec_id)
-    assert Decimal(str(rec_pay["verify"]["amount"])) == Decimal("828.00")
+    assert Decimal(str(rec_pay["verify"]["amount"])) == Decimal("720.00")
 
     # Cross-customer ownership guard
     other_cust = await _signup_and_login_customer(client)

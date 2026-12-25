@@ -14,6 +14,9 @@ from app.domain.exceptions import EntityNotFoundError, ValidationError
 from app.persistence.repositories.coupon_repo import CouponRepository
 from app.persistence.repositories.tax_repo import CountryTaxRepository
 
+# Country taxes are disabled for now; Chapa gateway fee is still applied at checkout.
+ENABLE_COUNTRY_TAXES = False
+
 
 @dataclass(frozen=True)
 class BookingPriceBreakdown:
@@ -90,6 +93,9 @@ async def calculate_taxes(
     address_country: str,
 ) -> tuple[list[dict[str, Any]], Decimal]:
     """Compute matching active country taxes and return ``(tax_list, total_tax)``."""
+    if not ENABLE_COUNTRY_TAXES:
+        return [], Decimal("0.00")
+
     taxes = await tax_repo.list_all_taxes()
     tax_list: list[dict[str, Any]] = []
     total_tax = Decimal("0.00")

@@ -269,3 +269,33 @@ async def test_rejected_email_is_dropped_not_fatal():
     )
     assert res.checkout_url == "https://c.test"
     assert ["email" in body for body in sent] == [True, False]
+
+
+async def test_verify_featured_request_payment_marks_service_featured(
+    provider_client,
+    db_session,
+    seed_service,
+    chapa,
+):
+    ac, prov = provider_client
+    svc = await seed_service(provider_id=prov.id, service_name="Featured Candidate", approved=True)
+    chapa.paid["chapa-feat-001"] = "250.00"
+
+    resp = await ac.post(
+        "/api/v1/payments/featured-request/verify",
+        json={
+            "txRef": "chapa-feat-001",
+            "providerId": str(prov.id),
+            "serviceId": str(svc.id),
+            "amount": 250.0,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "success"
+    assert body["feature"] is True
+
+    await db_session.refresh(svc)
+    assert svc.feature is True
+    assert svc.feature_requested_status == "accepted"
+    assert svc.feature_requested_at is not None

@@ -472,14 +472,13 @@ class TelebirrPaymentService:
         if service.provider_id != provider_id:
             raise ValidationError("You do not own this service.")
         now = datetime.now(timezone.utc)
-        # Match web edge fallback: request featured (pending) after pay.
-        # Prefer approved when backend owns fulfillment (same as Chapa path).
+        # Mark featured with valid feature_request_status_enum value ("accepted").
         await self.service_repo.update_service_fields(
             service_id=service_id,
             provider_id=provider_id,
             patch={
                 "feature": True,
-                "feature_requested_status": "approved",
+                "feature_requested_status": "accepted",
                 "feature_requested_at": now,
             },
             is_admin_or_system=True,

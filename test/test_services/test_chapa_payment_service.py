@@ -185,6 +185,9 @@ async def test_verify_featured_request_payment(payment_service, mock_service_rep
     assert res["status"] == "success"
     assert res["feature"] is True
     mock_service_repo.update_service_fields.assert_awaited_once()
+    call_kwargs = mock_service_repo.update_service_fields.call_args.kwargs
+    assert call_kwargs["patch"]["feature"] is True
+    assert call_kwargs["patch"]["feature_requested_status"] == "accepted"
 
 
 @pytest.mark.asyncio

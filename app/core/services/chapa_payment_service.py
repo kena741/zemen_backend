@@ -490,7 +490,7 @@ class ChapaPaymentService:
             provider_id=provider_id,
             patch={
                 "feature": True,
-                "feature_requested_status": "approved",
+                "feature_requested_status": "accepted",
                 "feature_requested_at": now,
             },
             is_admin_or_system=True,

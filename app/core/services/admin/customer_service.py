@@ -26,8 +26,21 @@ from app.domain.customer import (
     CustomerStatsDomain,
 )
 from app.domain.provider import ProviderBookingHistoryItemDomain, ProviderDomain
+from app.domain.verification import (
+    CustomerDocumentRequestDomain,
+    CustomerVerifyDocumentDomain,
+    DocumentDeliveryDomain,
+)
 from app.persistence.repositories.auth_repo import AuthRepository
+from app.persistence.repositories.customer_document_request_repo import (
+    CustomerDocumentRequestRepository,
+)
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.customer_verify_document_repo import (
+    CustomerVerifyDocumentRepository,
+)
+from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.models.booking import BookedService
 from app.persistence.sqlalchemy.models.identity import Customer, Provider
@@ -70,12 +83,20 @@ class CustomerAdminService:
         audit_service: AdminAuditService,
         fcm_service: FCMService | None = None,
         auth_repo: AuthRepository | None = None,
+        delivery_repo: DocumentDeliveryRepository | None = None,
+        request_repo: CustomerDocumentRequestRepository | None = None,
+        verify_repo: CustomerVerifyDocumentRepository | None = None,
+        doc_type_repo: DocumentTypeRepository | None = None,
     ) -> None:
         self.customer_repo = customer_repo
         self.provider_repo = provider_repo
         self.audit_service = audit_service
         self.fcm_service = fcm_service or get_fcm_service()
         self.auth_repo = auth_repo or AuthRepository(customer_repo.session)
+        self.delivery_repo = delivery_repo or DocumentDeliveryRepository(customer_repo.session)
+        self.request_repo = request_repo or CustomerDocumentRequestRepository(customer_repo.session)
+        self.verify_repo = verify_repo or CustomerVerifyDocumentRepository(customer_repo.session)
+        self.doc_type_repo = doc_type_repo or DocumentTypeRepository(customer_repo.session)
 
     async def list_customers(self, include_archived: bool = True) -> list[CustomerDomain]:
         return await self.customer_repo.list_customers(include_archived=include_archived)
@@ -632,4 +653,171 @@ class CustomerAdminService:
             "temporaryPassword": temp_pwd,
             "sms": sms_result,
         }
+
+    # Document Deliveries
+    async def list_document_deliveries(self, customer_id: UUID) -> list[DocumentDeliveryDomain]:
+        await self.get_customer(customer_id)
+        return await self.delivery_repo.list_for_recipient("customer", customer_id)
+
+    async def send_document_delivery(
+        self,
+        customer_id: UUID,
+        document_id: UUID,
+        delivery_type: str = "keep_digital",
+        note: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> tuple[DocumentDeliveryDomain, dict[str, Any]]:
+        customer, _ = await self.get_customer(customer_id)
+        admin_id = ctx.admin_id if ctx else None
+        delivery = await self.delivery_repo.create_delivery(
+            document_id=document_id,
+            recipient_type="customer",
+            recipient_id=customer_id,
+            sent_by=admin_id,
+            delivery_type=delivery_type,
+            note=note,
+        )
+
+        push_res: dict[str, Any] = {"sent": False}
+        if customer.fcm_token:
+            title = (
+                "Document Signature Required"
+                if delivery_type == "signature_required"
+                else "New Document Shared"
+            )
+            body = f"Admin has shared '{delivery.document_title or 'a document'}' with you."
+            push_res = await self.fcm_service.send_to_token(
+                token=customer.fcm_token,
+                title=title,
+                body=body,
+                data={"route": "/documents", "delivery_id": str(delivery.id)},
+            )
+
+        await self.audit_service.log_action(
+            action="create",
+            resource_type="document_delivery",
+            resource_id=str(delivery.id),
+            summary=f"Sent document '{delivery.document_title}' ({delivery_type}) to customer {customer.full_name}",
+            ctx=ctx,
+        )
+        return delivery, push_res
+
+    # Document Submission Requests
+    async def list_document_requests(self, customer_id: UUID) -> list[CustomerDocumentRequestDomain]:
+        await self.get_customer(customer_id)
+        return await self.request_repo.list_for_customer(customer_id)
+
+    async def create_document_request(
+        self,
+        customer_id: UUID,
+        document_id: UUID,
+        note: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> tuple[CustomerDocumentRequestDomain, dict[str, Any]]:
+        customer, _ = await self.get_customer(customer_id)
+        doc_type = await self.doc_type_repo.get_active_by_id(document_id)
+        if doc_type is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Document type '{document_id}' does not exist or is inactive.",
+            )
+
+        admin_id = ctx.admin_id if ctx else None
+        req = await self.request_repo.create_request(
+            customer_id=customer_id,
+            document_id=document_id,
+            requested_by=admin_id,
+            note=note,
+        )
+
+        push_res: dict[str, Any] = {"sent": False}
+        if customer.fcm_token:
+            title = "Document Submission Requested"
+            body = f"Admin requested '{req.document_name or 'a document'}' for verification."
+            push_res = await self.fcm_service.send_to_token(
+                token=customer.fcm_token,
+                title=title,
+                body=body,
+                data={"route": "/documents", "request_id": str(req.id)},
+            )
+
+        await self.audit_service.log_action(
+            action="create",
+            resource_type="customer_document_request",
+            resource_id=str(req.id),
+            summary=f"Requested document '{req.document_name or document_id}' from customer {customer.full_name}",
+            ctx=ctx,
+        )
+        return req, push_res
+
+    # Customer Verification Documents Review
+    async def list_verify_documents(self, customer_id: UUID) -> list[CustomerVerifyDocumentDomain]:
+        await self.get_customer(customer_id)
+        return await self.verify_repo.list_by_customer(customer_id)
+
+    async def approve_verify_document(
+        self,
+        doc_id: UUID,
+        ctx: AdminContext | None = None,
+    ) -> CustomerVerifyDocumentDomain:
+        doc = await self.verify_repo.get_enriched_by_id(doc_id)
+        if not doc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+        updated = await self.verify_repo.update_verification_status(
+            doc_id, is_verify=True, rejection_reason=None
+        )
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+        await self.audit_service.log_action(
+            action="verify",
+            resource_type="customer_verify_document",
+            resource_id=str(doc_id),
+            summary=f"Approved document '{doc.document_name or doc.id}' for customer {doc.customer_name or doc.customer_id}",
+            ctx=ctx,
+        )
+        return updated
+
+    async def reject_verify_document(
+        self,
+        doc_id: UUID,
+        rejection_reason: str,
+        ctx: AdminContext | None = None,
+    ) -> CustomerVerifyDocumentDomain:
+        doc = await self.verify_repo.get_enriched_by_id(doc_id)
+        if not doc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+        updated = await self.verify_repo.update_verification_status(
+            doc_id, is_verify=False, rejection_reason=rejection_reason
+        )
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+        customer = await self.customer_repo.get_by_id(doc.customer_id)
+        if customer and customer.fcm_token:
+            title = "Document Rejected"
+            body = f"Your document '{doc.document_name or 'verification document'}' was rejected: {rejection_reason}"
+            await self.fcm_service.send_to_token(
+                token=customer.fcm_token,
+                title=title,
+                body=body,
+                data={
+                    "route": "/documents",
+                    "event": "document_rejected",
+                    "document_id": str(doc.document_id) if doc.document_id else "",
+                    "reason": rejection_reason,
+                },
+            )
+
+        await self.audit_service.log_action(
+            action="reject",
+            resource_type="customer_verify_document",
+            resource_id=str(doc_id),
+            summary=f"Rejected document '{doc.document_name or doc.id}' for customer {doc.customer_name or doc.customer_id}. Reason: {rejection_reason}",
+            metadata={"rejection_reason": rejection_reason},
+            ctx=ctx,
+        )
+        return updated
 

@@ -61,3 +61,9 @@ class BulkLeadsRequest(BaseModel):
 class RegisterCustomerRequest(BaseModel):
     password: str | None = None
 
+
+class RejectCustomerVerifyDocumentRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rejection_reason: str = Field(alias="rejectionReason", min_length=1)
+

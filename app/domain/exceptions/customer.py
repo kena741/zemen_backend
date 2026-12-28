@@ -71,3 +71,17 @@ class CustomerUpdateValidationError(ValidationError):
 
     def __init__(self, message: str = "No valid customer fields provided for update.") -> None:
         super().__init__(message, details={"reason": "invalid_customer_update"})
+
+
+class CustomerDocumentNotFoundError(EntityNotFoundError):
+    """Raised when a customer verification document cannot be found."""
+
+    def __init__(self, document_id: UUID | str) -> None:
+        super().__init__("CustomerVerifyDocument", str(document_id))
+
+
+class CustomerDocumentValidationError(ValidationError):
+    """Raised when a customer verification document payload is invalid."""
+
+    def __init__(self, message: str = "Invalid customer verification document payload.") -> None:
+        super().__init__(message, details={"reason": "invalid_customer_document"})

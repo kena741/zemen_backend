@@ -54,3 +54,33 @@ class ProviderDocumentRequestDomain:
     updated_at: datetime | None = None
     document_name: str | None = None
     document_description: str | None = None
+
+
+@dataclass
+class CustomerVerifyDocumentDomain:
+    id: UUID
+    customer_id: UUID
+    created_at: datetime
+    updated_at: datetime | None = None
+    customer_name: str | None = None
+    customer_email: str | None = None
+    document_id: UUID | None = None
+    document_image: str | None = None
+    is_verify: bool | None = None
+    rejection_reason: str | None = None
+    document_name: str | None = None
+
+
+@dataclass
+class CustomerDocumentRequestDomain:
+    id: UUID
+    customer_id: UUID
+    document_id: UUID
+    requested_by: UUID | None = None
+    note: str | None = None
+    status: str = "pending"
+    verify_document_id: UUID | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    document_name: str | None = None
+    document_description: str | None = None

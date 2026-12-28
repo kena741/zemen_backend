@@ -13,22 +13,37 @@ from app.api.v1.schemas.admin.requests.customers import (
     BulkLeadsRequest,
     CreateCustomerRequest,
     RegisterCustomerRequest,
+    RejectCustomerVerifyDocumentRequest,
     SendCustomerPushRequest,
     UpdateCustomerNoteRequest,
+)
+from app.api.v1.schemas.admin.requests.providers import (
+    CreateDocumentRequestBody,
+    SendDocumentDeliveryRequest,
 )
 from app.api.v1.schemas.admin.responses.customers import (
     CustomerCreateResponse,
     CustomerDetailResponse,
+    CustomerDocumentRequestItemResponse,
+    CustomerDocumentRequestListResponse,
+    CustomerDocumentRequestSendResponse,
     CustomerItemResponse,
     CustomerJobRequestItemResponse,
     CustomerJobRequestListResponse,
     CustomerListResponse,
     CustomerSmsResult,
     CustomerStatsResponse,
+    CustomerVerifyDocumentItemResponse,
+    CustomerVerifyDocumentListResponse,
+    CustomerVerifyDocumentSingleResponse,
 )
 from app.api.v1.schemas.admin.responses.providers import (
+    DocumentDeliveryItemResponse,
+    DocumentDeliveryListResponse,
+    DocumentDeliverySendResponse,
     ProviderBookingHistoryItemResponse,
     ProviderItemResponse,
+    ProviderPushDispatchResult,
     ProviderSingleResponse,
     ProviderWalletHistoryResponse,
     ProviderWalletStatsResponse,
@@ -42,7 +57,15 @@ from app.core.services.admin.audit_service import AdminAuditService
 from app.core.services.admin.customer_service import CustomerAdminService
 from app.persistence.repositories.activity_log_repo import ActivityLogRepository
 from app.persistence.repositories.auth_repo import AuthRepository
+from app.persistence.repositories.customer_document_request_repo import (
+    CustomerDocumentRequestRepository,
+)
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.customer_verify_document_repo import (
+    CustomerVerifyDocumentRepository,
+)
+from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.repositories.provider_wallet_repo import ProviderWalletRepository
 from app.persistence.sqlalchemy.deps import get_db
@@ -70,6 +93,10 @@ def _get_customer_services(
         provider_repo=prov_repo,
         audit_service=audit_service,
         auth_repo=AuthRepository(db),
+        delivery_repo=DocumentDeliveryRepository(db),
+        request_repo=CustomerDocumentRequestRepository(db),
+        verify_repo=CustomerVerifyDocumentRepository(db),
+        doc_type_repo=DocumentTypeRepository(db),
     )
     return service, wallet_repo
 
@@ -376,5 +403,154 @@ async def send_customer_push(
         body=body.body,
         route=body.route,
         ctx=ctx,
+    )
+
+
+# Document deliveries
+@router.get(
+    "/customers/{customer_id}/document-deliveries",
+    response_model=DocumentDeliveryListResponse,
+    operation_id="admin_customers_list_document_deliveries",
+    summary="List document deliveries to customer",
+)
+async def list_customer_document_deliveries(
+    customer_id: UUID,
+    _: CanReadCustomers,
+    db: Db,
+) -> DocumentDeliveryListResponse:
+    service, _ = _get_customer_services(db)
+    deliveries = await service.list_document_deliveries(customer_id)
+    return DocumentDeliveryListResponse(
+        deliveries=[DocumentDeliveryItemResponse.model_validate(d) for d in deliveries]
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/document-deliveries",
+    response_model=DocumentDeliverySendResponse,
+    operation_id="admin_customers_send_document_delivery",
+    summary="Send document delivery to customer",
+)
+async def send_customer_document_delivery(
+    customer_id: UUID,
+    body: SendDocumentDeliveryRequest,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> DocumentDeliverySendResponse:
+    service, _ = _get_customer_services(db)
+    delivery, push_res = await service.send_document_delivery(
+        customer_id=customer_id,
+        document_id=body.document_id,
+        delivery_type=body.delivery_type,
+        note=body.note,
+        ctx=ctx,
+    )
+    return DocumentDeliverySendResponse(
+        delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+# Document submission requests
+@router.get(
+    "/customers/{customer_id}/document-requests",
+    response_model=CustomerDocumentRequestListResponse,
+    operation_id="admin_customers_list_document_requests",
+    summary="List document submission requests for customer",
+)
+async def list_customer_document_requests(
+    customer_id: UUID,
+    _: CanReadCustomers,
+    db: Db,
+) -> CustomerDocumentRequestListResponse:
+    service, _ = _get_customer_services(db)
+    requests = await service.list_document_requests(customer_id)
+    return CustomerDocumentRequestListResponse(
+        requests=[CustomerDocumentRequestItemResponse.model_validate(r) for r in requests]
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/document-requests",
+    response_model=CustomerDocumentRequestSendResponse,
+    operation_id="admin_customers_create_document_request",
+    summary="Request customer to submit a verification document type",
+)
+async def create_customer_document_request(
+    customer_id: UUID,
+    body: CreateDocumentRequestBody,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> CustomerDocumentRequestSendResponse:
+    service, _ = _get_customer_services(db)
+    req, push_res = await service.create_document_request(
+        customer_id=customer_id,
+        document_id=body.document_id,
+        note=body.note,
+        ctx=ctx,
+    )
+    return CustomerDocumentRequestSendResponse(
+        request=CustomerDocumentRequestItemResponse.model_validate(req),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+# Customer verification documents review
+@router.get(
+    "/customers/{customer_id}/documents",
+    response_model=CustomerVerifyDocumentListResponse,
+    operation_id="admin_customers_list_documents",
+    summary="List verification documents submitted by customer",
+)
+async def list_customer_verify_documents(
+    customer_id: UUID,
+    _: CanReadCustomers,
+    db: Db,
+) -> CustomerVerifyDocumentListResponse:
+    service, _ = _get_customer_services(db)
+    docs = await service.list_verify_documents(customer_id)
+    return CustomerVerifyDocumentListResponse(
+        data=[CustomerVerifyDocumentItemResponse.model_validate(d) for d in docs]
+    )
+
+
+@router.post(
+    "/customer-verify-documents/{doc_id}/approve",
+    response_model=CustomerVerifyDocumentSingleResponse,
+    operation_id="admin_customers_approve_document",
+    summary="Approve a customer verification document",
+)
+async def approve_customer_verify_document(
+    doc_id: UUID,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> CustomerVerifyDocumentSingleResponse:
+    service, _ = _get_customer_services(db)
+    updated = await service.approve_verify_document(doc_id, ctx=ctx)
+    return CustomerVerifyDocumentSingleResponse(
+        data=CustomerVerifyDocumentItemResponse.model_validate(updated)
+    )
+
+
+@router.post(
+    "/customer-verify-documents/{doc_id}/reject",
+    response_model=CustomerVerifyDocumentSingleResponse,
+    operation_id="admin_customers_reject_document",
+    summary="Reject a customer verification document",
+)
+async def reject_customer_verify_document(
+    doc_id: UUID,
+    body: RejectCustomerVerifyDocumentRequest,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> CustomerVerifyDocumentSingleResponse:
+    service, _ = _get_customer_services(db)
+    updated = await service.reject_verify_document(
+        doc_id=doc_id,
+        rejection_reason=body.rejection_reason,
+        ctx=ctx,
+    )
+    return CustomerVerifyDocumentSingleResponse(
+        data=CustomerVerifyDocumentItemResponse.model_validate(updated)
     )
 

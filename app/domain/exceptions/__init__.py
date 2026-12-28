@@ -16,6 +16,8 @@ from app.domain.exceptions.base import (
     ValidationError,
 )
 from app.domain.exceptions.customer import (
+    CustomerDocumentNotFoundError,
+    CustomerDocumentValidationError,
     CustomerEmailConflictError,
     CustomerNotFoundError,
     CustomerPhoneConflictError,
@@ -65,6 +67,8 @@ __all__ = [
     "CompanyAlreadyExistsError",
     "CompanyNotFoundError",
     "CompanyValidationError",
+    "CustomerDocumentNotFoundError",
+    "CustomerDocumentValidationError",
     "CustomerEmailConflictError",
     "CustomerNotFoundError",
     "CustomerPhoneConflictError",

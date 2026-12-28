@@ -5,6 +5,8 @@ from app.persistence.sqlalchemy.models.admin import (
 )
 from app.persistence.sqlalchemy.models.document import (
     AdminDocument,
+    CustomerDocumentRequest,
+    CustomerVerifyDocument,
     Document,
     DocumentDelivery,
     ProviderDocumentRequest,
@@ -96,7 +98,9 @@ __all__ = [
     "Coupon",
     "Currency",
     "Customer",
+    "CustomerDocumentRequest",
     "CustomerServiceDetail",
+    "CustomerVerifyDocument",
     "CustomersService",
     "Document",
     "DocumentDelivery",

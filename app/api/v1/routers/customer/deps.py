@@ -9,13 +9,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.services.customer import (
     CustomerBookingsService,
+    CustomerDocumentService,
     CustomerJobsService,
     CustomerOffersService,
     CustomerProfileService,
     CustomerSavedServicesService,
 )
 from app.persistence.repositories.coupon_repo import CouponRepository
+from app.persistence.repositories.customer_document_request_repo import (
+    CustomerDocumentRequestRepository,
+)
 from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.customer_verify_document_repo import (
+    CustomerVerifyDocumentRepository,
+)
+from app.persistence.repositories.document_delivery_repo import DocumentDeliveryRepository
+from app.persistence.repositories.document_repo import DocumentTypeRepository
 from app.persistence.repositories.job_request_repo import JobRequestRepository
 from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
 from app.persistence.repositories.provider_repo import ProviderRepository
@@ -62,4 +71,15 @@ def get_customer_offers_service(
     return CustomerOffersService(
         offer_repo=ServiceOfferRepository(db),
         service_repo=ServiceRepository(db),
+    )
+
+
+def get_customer_document_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CustomerDocumentService:
+    return CustomerDocumentService(
+        verify_repo=CustomerVerifyDocumentRepository(db),
+        doc_type_repo=DocumentTypeRepository(db),
+        delivery_repo=DocumentDeliveryRepository(db),
+        request_repo=CustomerDocumentRequestRepository(db),
     )

@@ -366,7 +366,6 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
         self,
         provider_id: UUID,
         year: int | None = None,
-        include_archived: bool = False,
     ) -> list[MonthlyEarningsDomain]:
         target_year = year or datetime.now(timezone.utc).year
         conditions = [
@@ -374,8 +373,6 @@ class MobileBookingRepository(BaseRepository[BookedService, BookingDomain]):
             BookedService.status == "completed",
             extract("year", BookedService.booking_date) == target_year,
         ]
-        if not include_archived:
-            conditions.append(BookedService.is_archived.is_(False))
         stmt = (
             select(
                 extract("month", BookedService.booking_date).label("month"),

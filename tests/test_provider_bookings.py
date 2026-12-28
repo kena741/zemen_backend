@@ -159,7 +159,6 @@ class TestProviderBookingsService:
         booking_repo.get_monthly_earnings.assert_awaited_once_with(
             provider_id=pid,
             year=2026,
-            include_archived=False,
         )
 
     @pytest.mark.asyncio

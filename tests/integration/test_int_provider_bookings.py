@@ -74,30 +74,14 @@ async def test_provider_monthly_earnings(provider_client, db_session: AsyncSessi
     await db_session.flush()
     year = active_bk.booking_date.year
 
-    # Default excludes archived completed bookings
+    # Automatically includes archived completed bookings
     resp = await ac.get(f"/api/v1/providers/me/bookings/earnings/monthly?year={year}")
     assert resp.status_code == 200
     data = resp.json()
     assert isinstance(data, list)
     assert len(data) >= 1
-    assert sum(row["completedBookingsCount"] for row in data) == 1
-    assert sum(row["totalEarnings"] for row in data) == 250.0
-
-    # includeArchived=true includes archived completed bookings
-    resp_arch = await ac.get(
-        f"/api/v1/providers/me/bookings/earnings/monthly?year={year}&includeArchived=true"
-    )
-    assert resp_arch.status_code == 200
-    arch_data = resp_arch.json()
-    assert sum(row["completedBookingsCount"] for row in arch_data) == 2
-    assert sum(row["totalEarnings"] for row in arch_data) == 650.0
-
-    # is_archived=true alias also works
-    resp_alias = await ac.get(
-        f"/api/v1/providers/me/bookings/earnings/monthly?year={year}&is_archived=true"
-    )
-    assert resp_alias.status_code == 200
-    assert sum(row["completedBookingsCount"] for row in resp_alias.json()) == 2
+    assert sum(row["completedBookingsCount"] for row in data) == 2
+    assert sum(row["totalEarnings"] for row in data) == 650.0
 
 
 @pytest.mark.asyncio

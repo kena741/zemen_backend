@@ -90,12 +90,10 @@ class ProviderBookingsService:
         self,
         provider_id: UUID,
         year: int | None = None,
-        include_archived: bool = False,
     ) -> list[MonthlyEarningsDomain]:
         return await self.booking_repo.get_monthly_earnings(
             provider_id=provider_id,
             year=year,
-            include_archived=include_archived,
         )
 
     async def _get_owned_booking(self, provider_id: UUID, booking_id: UUID) -> BookingDomain:

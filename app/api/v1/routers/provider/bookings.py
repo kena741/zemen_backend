@@ -66,15 +66,11 @@ async def get_my_monthly_earnings(
     ctx: RequireProvider,
     service: Annotated[ProviderBookingsService, Depends(get_provider_bookings_service)],
     year: int | None = Query(None),
-    include_archived: bool = Query(False, alias="includeArchived"),
-    is_archived: bool | None = Query(None, include_in_schema=False),
 ) -> list[MonthlyEarningsOut]:
     assert ctx.provider_id is not None
-    effective_include_archived = is_archived if is_archived is not None else include_archived
     earnings = await service.get_monthly_earnings(
         provider_id=ctx.provider_id,
         year=year,
-        include_archived=effective_include_archived,
     )
     return [MonthlyEarningsOut.model_validate(e) for e in earnings]
 

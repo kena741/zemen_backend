@@ -166,12 +166,10 @@ class MobileBookingService:
         self,
         provider_id: UUID,
         year: int | None = None,
-        include_archived: bool = False,
     ) -> list[MonthlyEarningsDomain]:
         return await self.booking_repo.get_monthly_earnings(
             provider_id=provider_id,
             year=year,
-            include_archived=include_archived,
         )
 
     async def delete_unpaid_pending(self, booking_id: UUID, customer_id: UUID) -> bool:

@@ -95,6 +95,7 @@ class MarketingTrackerColumn(Base):
     column_type: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     width_px: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    options: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

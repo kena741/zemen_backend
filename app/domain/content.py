@@ -63,7 +63,9 @@ class MarketingColumnDomain:
     column_type: str = "text"
     position: int = 0
     is_system: bool = False
-    width_px: int | None = 150
+    width_px: int | None = None
+    sheet_id: UUID | None = None
+    options: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 

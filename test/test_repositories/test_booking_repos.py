@@ -102,4 +102,4 @@ async def test_booking_repo_delete_cascade():
 
     res = await repo.delete_booking_cascade(booking_id)
     assert res is True
-    assert len(session.executed_statements) == 3  # notification, payment, booked_service
+    assert len(session.executed_statements) == 4  # document, notification, payment, booked_service

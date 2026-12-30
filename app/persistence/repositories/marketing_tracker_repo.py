@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.domain.content import (
     MarketingColumnDomain,
@@ -94,21 +94,45 @@ class MarketingTrackerRepository:
 
     # --- Columns ---
 
-    async def list_columns(self) -> list[MarketingColumnDomain]:
+    @staticmethod
+    def _column_to_domain(c: MarketingTrackerColumn) -> MarketingColumnDomain:
+        return MarketingColumnDomain(
+            id=c.id,
+            key=c.key,
+            label=c.label,
+            column_type=c.column_type,
+            position=c.position,
+            is_system=c.is_system,
+            width_px=c.width_px,
+            sheet_id=c.sheet_id,
+            options=list(c.options or []),
+            created_at=c.created_at,
+        )
+
+    async def list_columns(
+        self,
+        sheet_id: UUID | None = None,
+        include_unassigned: bool = False,
+    ) -> list[MarketingColumnDomain]:
         stmt = select(MarketingTrackerColumn).order_by(MarketingTrackerColumn.position.asc())
+        if sheet_id is not None:
+            if include_unassigned:
+                stmt = stmt.where(
+                    or_(
+                        MarketingTrackerColumn.sheet_id == sheet_id,
+                        MarketingTrackerColumn.sheet_id.is_(None),
+                    )
+                )
+            else:
+                stmt = stmt.where(MarketingTrackerColumn.sheet_id == sheet_id)
         res = await self.session.execute(stmt)
-        return [
-            MarketingColumnDomain(
-                id=c.id,
-                key=c.key,
-                label=c.label,
-                column_type=c.column_type,
-                position=c.position,
-                is_system=c.is_system,
-                created_at=c.created_at,
-            )
-            for c in res.scalars().all()
-        ]
+        return [self._column_to_domain(c) for c in res.scalars().all()]
+
+    async def get_column(self, col_id: UUID) -> MarketingColumnDomain | None:
+        stmt = select(MarketingTrackerColumn).where(MarketingTrackerColumn.id == col_id)
+        res = await self.session.execute(stmt)
+        col = res.scalar_one_or_none()
+        return self._column_to_domain(col) if col else None
 
     async def add_column(
         self,
@@ -116,33 +140,85 @@ class MarketingTrackerRepository:
         label: str,
         column_type: str = "text",
         position: int | None = None,
+        sheet_id: UUID | None = None,
+        options: list[str] | None = None,
     ) -> MarketingColumnDomain:
         now = datetime.now(timezone.utc)
         if position is None:
             count_stmt = select(func.count(MarketingTrackerColumn.id))
+            if sheet_id is not None:
+                count_stmt = count_stmt.where(MarketingTrackerColumn.sheet_id == sheet_id)
             res = await self.session.execute(count_stmt)
             position = int(res.scalar_one() or 0) + 1
 
         col = MarketingTrackerColumn(
             id=uuid4(),
+            sheet_id=sheet_id,
             key=key,
             label=label,
             column_type=column_type,
             position=position,
+            options=list(options or []),
             is_system=False,
             created_at=now,
         )
         self.session.add(col)
         await self.session.flush()
-        return MarketingColumnDomain(
-            id=col.id,
-            key=col.key,
-            label=col.label,
-            column_type=col.column_type,
-            position=col.position,
-            is_system=col.is_system,
-            created_at=col.created_at,
-        )
+        return self._column_to_domain(col)
+
+    async def update_column(
+        self,
+        col_id: UUID,
+        updates: dict[str, Any],
+    ) -> MarketingColumnDomain | None:
+        stmt = select(MarketingTrackerColumn).where(MarketingTrackerColumn.id == col_id)
+        res = await self.session.execute(stmt)
+        col = res.scalar_one_or_none()
+        if not col:
+            return None
+
+        for field, value in updates.items():
+            setattr(col, field, value)
+        await self.session.flush()
+        return self._column_to_domain(col)
+
+    async def prune_column_values(self, sheet_id: UUID | None, key: str) -> None:
+        if sheet_id is None:
+            return
+        stmt = select(MarketingTrackerRow).where(MarketingTrackerRow.sheet_id == sheet_id)
+        res = await self.session.execute(stmt)
+        now = datetime.now(timezone.utc)
+        for row in res.scalars().all():
+            values = dict(row.values or {})
+            if key not in values:
+                continue
+            values.pop(key, None)
+            row.values = values
+            row.updated_at = now
+        await self.session.flush()
+
+    async def prune_column_values_excluding(
+        self,
+        sheet_id: UUID | None,
+        key: str,
+        allowed_values: set[str],
+    ) -> None:
+        if sheet_id is None:
+            return
+        stmt = select(MarketingTrackerRow).where(MarketingTrackerRow.sheet_id == sheet_id)
+        res = await self.session.execute(stmt)
+        now = datetime.now(timezone.utc)
+        for row in res.scalars().all():
+            values = dict(row.values or {})
+            if key not in values:
+                continue
+            value = values.get(key)
+            if value in (None, "") or value in allowed_values:
+                continue
+            values.pop(key, None)
+            row.values = values
+            row.updated_at = now
+        await self.session.flush()
 
     async def delete_column(self, col_id: UUID) -> bool:
         del_c = await self.session.execute(

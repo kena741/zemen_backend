@@ -228,6 +228,11 @@ async def test_marketing_tracker_workspace_and_sheets(mock_admin_ctx):
     ws = await service.get_tracker_workspace(requested_sheet_id=sheet2.id)
     assert ws["active_sheet_id"] == sheet2.id
     assert len(ws["sheets"]) == 2
+    tracker_repo.list_columns.assert_awaited_once_with(
+        sheet_id=sheet2.id,
+        include_unassigned=False,
+    )
+    tracker_repo.list_rows_for_sheet.assert_awaited_once_with(sheet2.id)
 
     # Renaming sheet
     renamed = await service.rename_tracker_sheet(sheet1.id, "Sheet 1 Renamed", ctx=mock_admin_ctx)
@@ -282,3 +287,194 @@ async def test_marketing_tracker_columns_and_rows(mock_admin_ctx):
 
     await service.delete_tracker_row(row_id, ctx=mock_admin_ctx)
     assert tracker_repo.delete_row.called
+
+
+@pytest.mark.asyncio
+async def test_marketing_tracker_column_edit_and_unique_key(mock_admin_ctx):
+    tracker_repo = AsyncMock()
+    audit_service = AsyncMock()
+    sheet_id = uuid4()
+    col_id = uuid4()
+    sheet = MarketingSheetDomain(id=sheet_id, name="Leads", position=1)
+    existing_col = MarketingColumnDomain(
+        id=col_id,
+        key="phone",
+        label="Phone",
+        column_type="text",
+        position=1,
+        sheet_id=sheet_id,
+    )
+    tracker_repo.list_sheets.return_value = [sheet]
+    tracker_repo.list_columns.return_value = [existing_col]
+    tracker_repo.add_column.return_value = MarketingColumnDomain(
+        id=uuid4(),
+        key="phone_2",
+        label="Phone",
+        column_type="boolean",
+        sheet_id=sheet_id,
+    )
+    tracker_repo.get_column.return_value = existing_col
+    tracker_repo.update_column.return_value = MarketingColumnDomain(
+        id=col_id,
+        key="phone",
+        label="Primary Phone",
+        column_type="boolean",
+        sheet_id=sheet_id,
+        width_px=800,
+    )
+
+    service = ContentAdminService(
+        blog_repo=AsyncMock(),
+        comment_repo=AsyncMock(),
+        banner_repo=AsyncMock(),
+        tracker_repo=tracker_repo,
+        audit_service=audit_service,
+    )
+
+    created = await service.add_tracker_column(
+        "phone",
+        "Phone",
+        column_type="yes-no",
+        sheet_id=sheet_id,
+        ctx=mock_admin_ctx,
+    )
+    assert created.key == "phone_2"
+    add_kwargs = tracker_repo.add_column.call_args.kwargs
+    assert add_kwargs["key"] == "phone_2"
+    assert add_kwargs["column_type"] == "boolean"
+    assert add_kwargs["sheet_id"] == sheet_id
+
+    updated = await service.update_tracker_column(
+        col_id,
+        {"label": " Primary Phone ", "column_type": "boolean", "width_px": 1000},
+        ctx=mock_admin_ctx,
+    )
+    assert updated.label == "Primary Phone"
+    tracker_repo.update_column.assert_awaited_once_with(
+        col_id,
+        {"label": "Primary Phone", "column_type": "boolean", "width_px": 800},
+    )
+    tracker_repo.prune_column_values.assert_awaited_once_with(sheet_id, "phone")
+
+
+@pytest.mark.asyncio
+async def test_marketing_tracker_column_edit_validation(mock_admin_ctx):
+    tracker_repo = AsyncMock()
+    service = ContentAdminService(
+        blog_repo=AsyncMock(),
+        comment_repo=AsyncMock(),
+        banner_repo=AsyncMock(),
+        tracker_repo=tracker_repo,
+        audit_service=AsyncMock(),
+    )
+    tracker_repo.list_sheets.return_value = []
+    with pytest.raises(HTTPException) as missing_sheet:
+        await service.add_tracker_column(
+            "phone",
+            "Phone",
+            sheet_id=uuid4(),
+            ctx=mock_admin_ctx,
+        )
+    assert missing_sheet.value.status_code == 404
+
+    col_id = uuid4()
+    tracker_repo.get_column.return_value = MarketingColumnDomain(
+        id=col_id, key="phone", label="Phone", column_type="text", sheet_id=uuid4()
+    )
+    with pytest.raises(HTTPException) as invalid_label:
+        await service.update_tracker_column(col_id, {"label": "  "}, ctx=mock_admin_ctx)
+    assert invalid_label.value.status_code == 400
+
+    with pytest.raises(HTTPException) as invalid_width:
+        await service.update_tracker_column(col_id, {"width_px": "wide"}, ctx=mock_admin_ctx)
+    assert invalid_width.value.status_code == 400
+
+@pytest.mark.asyncio
+async def test_marketing_tracker_dropdown_column_options(mock_admin_ctx):
+    tracker_repo = AsyncMock()
+    audit_service = AsyncMock()
+    sheet_id = uuid4()
+    col_id = uuid4()
+    sheet = MarketingSheetDomain(id=sheet_id, name="Leads", position=1)
+    tracker_repo.list_sheets.return_value = [sheet]
+    tracker_repo.list_columns.return_value = []
+    tracker_repo.add_column.return_value = MarketingColumnDomain(
+        id=col_id,
+        key="stage",
+        label="Stage",
+        column_type="dropdown",
+        sheet_id=sheet_id,
+        options=["New", "Contacted"],
+    )
+
+    service = ContentAdminService(
+        blog_repo=AsyncMock(),
+        comment_repo=AsyncMock(),
+        banner_repo=AsyncMock(),
+        tracker_repo=tracker_repo,
+        audit_service=audit_service,
+    )
+
+    created = await service.add_tracker_column(
+        "stage",
+        "Stage",
+        column_type="dropdown",
+        sheet_id=sheet_id,
+        options=[" New ", "Contacted", "New", ""],
+        ctx=mock_admin_ctx,
+    )
+    assert created.options == ["New", "Contacted"]
+    add_kwargs = tracker_repo.add_column.call_args.kwargs
+    assert add_kwargs["options"] == ["New", "Contacted"]
+
+    with pytest.raises(HTTPException) as missing_options:
+        await service.add_tracker_column(
+            "stage",
+            "Stage",
+            column_type="dropdown",
+            sheet_id=sheet_id,
+            options=["  "],
+            ctx=mock_admin_ctx,
+        )
+    assert missing_options.value.status_code == 400
+
+    existing = MarketingColumnDomain(
+        id=col_id,
+        key="stage",
+        label="Stage",
+        column_type="dropdown",
+        sheet_id=sheet_id,
+        options=["New", "Contacted"],
+    )
+    tracker_repo.get_column.return_value = existing
+    tracker_repo.update_column.return_value = MarketingColumnDomain(
+        id=col_id,
+        key="stage",
+        label="Stage",
+        column_type="dropdown",
+        sheet_id=sheet_id,
+        options=["New", "Won"],
+    )
+
+    updated = await service.update_tracker_column(
+        col_id,
+        {"options": ["New", "Won"]},
+        ctx=mock_admin_ctx,
+    )
+    assert updated.options == ["New", "Won"]
+    tracker_repo.update_column.assert_awaited_once_with(col_id, {"options": ["New", "Won"]})
+    tracker_repo.prune_column_values_excluding.assert_awaited_once_with(
+        sheet_id, "stage", {"New", "Won"}
+    )
+
+    tracker_repo.get_column.return_value = MarketingColumnDomain(
+        id=col_id,
+        key="stage",
+        label="Stage",
+        column_type="dropdown",
+        sheet_id=sheet_id,
+        options=["New", "Won"],
+    )
+    with pytest.raises(HTTPException) as empty_update:
+        await service.update_tracker_column(col_id, {"options": []}, ctx=mock_admin_ctx)
+    assert empty_update.value.status_code == 400

@@ -83,12 +83,40 @@ class BookedService(Base):
     next_cycle_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    clearance_meta: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    hire_stage: Mapped[str | None] = mapped_column(Text, nullable=True)
+    testing_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    testing_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    hire_cancelled_from: Mapped[str | None] = mapped_column(Text, nullable=True)
+    needs_discussion: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     payments: Mapped[list["Payment"]] = relationship(
         "Payment",
         back_populates="booking",
         order_by="Payment.created_at",
     )
+
+
+class BookedServiceDocument(Base):
+    """Admin-managed documents attached to a booking (agreements, policies)."""
+
+    __tablename__ = "booked_service_document"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    booking_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("booked_service.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    doc_type: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_url: Mapped[str] = mapped_column(Text, nullable=False)
+    file_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ServiceOffer(Base):

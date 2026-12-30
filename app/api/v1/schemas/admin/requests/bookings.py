@@ -45,6 +45,29 @@ class UpdateBookingNoteRequest(BaseModel):
     admin_note: str | None = Field(default=None, alias="adminNote")
 
 
+class ClearanceMetaInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    provider_salary: float = Field(alias="providerSalary", ge=0)
+    payment_plan: Literal["half", "full"] = Field(alias="paymentPlan")
+
+
+class BookingPatchRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    provider_id: UUID | None = Field(default=None, alias="providerId")
+    customer_id: UUID | None = Field(default=None, alias="customerId")
+    clearance_meta: ClearanceMetaInput | None = Field(default=None, alias="clearanceMeta")
+
+
+class BookingDocumentCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    doc_type: str = Field(alias="docType")
+    storage_url: str = Field(alias="storageUrl")
+    file_name: str | None = Field(default=None, alias="fileName")
+
+
 class InitiateBookingPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

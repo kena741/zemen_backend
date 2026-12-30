@@ -785,10 +785,13 @@ async def test_admin_providers_openapi_schemas_are_typed(client: AsyncClient):
                 assert "$ref" in schema, f"Missing $ref response schema on {method.upper()} {path}: {schema}"
 
             if method.lower() in ("post", "put", "patch"):
-                req_schema = op["requestBody"]["content"]["application/json"]["schema"]
-                assert "$ref" in req_schema, f"Missing $ref request schema on {method.upper()} {path}: {req_schema}"
+                if path.endswith("/document-deliveries/{delivery_id}/approve"):
+                    assert "requestBody" not in op
+                else:
+                    req_schema = op["requestBody"]["content"]["application/json"]["schema"]
+                    assert "$ref" in req_schema, f"Missing $ref request schema on {method.upper()} {path}: {req_schema}"
 
-    assert checked == 24
+    assert checked == 26
 
 
 @pytest.mark.asyncio

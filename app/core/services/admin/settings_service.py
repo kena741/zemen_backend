@@ -9,7 +9,7 @@ from fastapi import HTTPException, status
 
 from app.core.security.admin_deps import AdminContext
 from app.core.services.admin.audit_service import AdminAuditService
-from app.core.services.config_service import redact_secrets
+from app.core.services.config_service import _is_secret_key, redact_secrets
 from app.domain.settings import (
     AppSettingDomain,
     CouponDomain,
@@ -258,6 +258,20 @@ class SettingsAdminService:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Setting '{primary_key}' requires an object payload",
             )
+
+        if isinstance(data, dict):
+            # GET returns the section with secret keys removed, so a full-section save
+            # from the admin app would delete the stored secrets. Keep them.
+            existing = await self.app_settings_repo.get_setting_by_id(primary_key)
+            existing_data = existing.data if existing else None
+            if isinstance(existing_data, dict):
+                kept = {
+                    key: value
+                    for key, value in existing_data.items()
+                    if _is_secret_key(str(key)) and key not in data
+                }
+                if kept:
+                    data = {**data, **kept}
 
         setting = await self.app_settings_repo.upsert_setting(
             setting_id=primary_key,

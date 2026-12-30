@@ -70,6 +70,7 @@ class DocumentDelivery(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, default="sent")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     signed_document_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_by: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

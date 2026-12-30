@@ -113,6 +113,12 @@ class SendDocumentDeliveryRequest(BaseModel):
     note: str | None = None
 
 
+class RejectDocumentDeliveryRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rejection_reason: str = Field(alias="rejectionReason", min_length=1)
+
+
 class CreateDocumentRequestBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

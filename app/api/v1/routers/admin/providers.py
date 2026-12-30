@@ -16,6 +16,7 @@ from app.api.v1.schemas.admin.requests.providers import (
     LogPastHireRequest,
     PatchCompanyProfileRequest,
     ReconcileActivationPaymentRequest,
+    RejectDocumentDeliveryRequest,
     SendDocumentDeliveryRequest,
     SendProviderPushRequest,
     UpdateHireNoteRequest,
@@ -33,6 +34,7 @@ from app.api.v1.schemas.admin.responses.providers import (
     CompanyVerificationInfo,
     DocumentDeliveryItemResponse,
     DocumentDeliveryListResponse,
+    DocumentDeliveryReviewResponse,
     DocumentDeliverySendResponse,
     DocumentRequestItemResponse,
     DocumentRequestListResponse,
@@ -90,6 +92,9 @@ router = APIRouter(prefix="/admin", tags=["admin-providers"])
 Db = Annotated[AsyncSession, Depends(get_db)]
 CanReadProviders = Annotated[AdminContext, Depends(require_admin_permission("providers:read"))]
 CanWriteProviders = Annotated[AdminContext, Depends(require_admin_permission("providers:write"))]
+CanVerifyProviders = Annotated[
+    AdminContext, Depends(require_admin_permission("providers:verify"))
+]
 CanReadBank = Annotated[
     AdminContext, Depends(require_any_admin_permission("providers:read", "finance:read"))
 ]
@@ -501,6 +506,56 @@ async def send_document_delivery(
         ctx=ctx,
     )
     return DocumentDeliverySendResponse(
+        delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+@router.post(
+    "/providers/{provider_id}/document-deliveries/{delivery_id}/approve",
+    response_model=DocumentDeliveryReviewResponse,
+    operation_id="admin_providers_approve_document_delivery",
+    summary="Approve a signed document delivery submitted by a provider",
+)
+async def approve_document_delivery(
+    provider_id: UUID,
+    delivery_id: UUID,
+    ctx: CanVerifyProviders,
+    db: Db,
+) -> DocumentDeliveryReviewResponse:
+    prov_service, _, _, _ = _get_services(db)
+    delivery, push_res = await prov_service.approve_document_delivery(
+        provider_id=provider_id,
+        delivery_id=delivery_id,
+        ctx=ctx,
+    )
+    return DocumentDeliveryReviewResponse(
+        delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+@router.post(
+    "/providers/{provider_id}/document-deliveries/{delivery_id}/reject",
+    response_model=DocumentDeliveryReviewResponse,
+    operation_id="admin_providers_reject_document_delivery",
+    summary="Reject a signed document delivery submitted by a provider",
+)
+async def reject_document_delivery(
+    provider_id: UUID,
+    delivery_id: UUID,
+    body: RejectDocumentDeliveryRequest,
+    ctx: CanVerifyProviders,
+    db: Db,
+) -> DocumentDeliveryReviewResponse:
+    prov_service, _, _, _ = _get_services(db)
+    delivery, push_res = await prov_service.reject_document_delivery(
+        provider_id=provider_id,
+        delivery_id=delivery_id,
+        rejection_reason=body.rejection_reason,
+        ctx=ctx,
+    )
+    return DocumentDeliveryReviewResponse(
         delivery=DocumentDeliveryItemResponse.model_validate(delivery),
         push=ProviderPushDispatchResult.model_validate(push_res),
     )

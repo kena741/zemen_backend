@@ -19,6 +19,7 @@ from app.api.v1.schemas.admin.requests.customers import (
 )
 from app.api.v1.schemas.admin.requests.providers import (
     CreateDocumentRequestBody,
+    RejectDocumentDeliveryRequest,
     SendDocumentDeliveryRequest,
 )
 from app.api.v1.schemas.admin.responses.customers import (
@@ -40,6 +41,7 @@ from app.api.v1.schemas.admin.responses.customers import (
 from app.api.v1.schemas.admin.responses.providers import (
     DocumentDeliveryItemResponse,
     DocumentDeliveryListResponse,
+    DocumentDeliveryReviewResponse,
     DocumentDeliverySendResponse,
     ProviderBookingHistoryItemResponse,
     ProviderItemResponse,
@@ -446,6 +448,56 @@ async def send_customer_document_delivery(
         ctx=ctx,
     )
     return DocumentDeliverySendResponse(
+        delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/document-deliveries/{delivery_id}/approve",
+    response_model=DocumentDeliveryReviewResponse,
+    operation_id="admin_customers_approve_document_delivery",
+    summary="Approve a signed document delivery submitted by a customer",
+)
+async def approve_customer_document_delivery(
+    customer_id: UUID,
+    delivery_id: UUID,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> DocumentDeliveryReviewResponse:
+    service, _ = _get_customer_services(db)
+    delivery, push_res = await service.approve_document_delivery(
+        customer_id=customer_id,
+        delivery_id=delivery_id,
+        ctx=ctx,
+    )
+    return DocumentDeliveryReviewResponse(
+        delivery=DocumentDeliveryItemResponse.model_validate(delivery),
+        push=ProviderPushDispatchResult.model_validate(push_res),
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/document-deliveries/{delivery_id}/reject",
+    response_model=DocumentDeliveryReviewResponse,
+    operation_id="admin_customers_reject_document_delivery",
+    summary="Reject a signed document delivery submitted by a customer",
+)
+async def reject_customer_document_delivery(
+    customer_id: UUID,
+    delivery_id: UUID,
+    body: RejectDocumentDeliveryRequest,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> DocumentDeliveryReviewResponse:
+    service, _ = _get_customer_services(db)
+    delivery, push_res = await service.reject_document_delivery(
+        customer_id=customer_id,
+        delivery_id=delivery_id,
+        rejection_reason=body.rejection_reason,
+        ctx=ctx,
+    )
+    return DocumentDeliveryReviewResponse(
         delivery=DocumentDeliveryItemResponse.model_validate(delivery),
         push=ProviderPushDispatchResult.model_validate(push_res),
     )

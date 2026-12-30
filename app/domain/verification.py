@@ -33,6 +33,7 @@ class DocumentDeliveryDomain:
     status: str = "sent"
     note: str | None = None
     signed_document_url: str | None = None
+    rejection_reason: str | None = None
     acknowledged_at: datetime | None = None
     responded_at: datetime | None = None
     document_title: str | None = None

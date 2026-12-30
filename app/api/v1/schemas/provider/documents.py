@@ -47,6 +47,7 @@ class ProviderDeliveryOut(MobileApiSchema):
     status: str
     note: str | None = None
     signed_document_url: str | None = None
+    rejection_reason: str | None = None
     sent_at: datetime
     acknowledged_at: datetime | None = None
     responded_at: datetime | None = None

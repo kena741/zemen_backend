@@ -248,6 +248,7 @@ class DocumentDeliveryItemResponse(BaseModel):
     status: str = "sent"
     note: str | None = None
     signed_document_url: str | None = Field(default=None, serialization_alias="signedDocumentUrl")
+    rejection_reason: str | None = Field(default=None, serialization_alias="rejectionReason")
     sent_by: UUID | None = Field(default=None, serialization_alias="sentBy")
     sent_at: datetime = Field(serialization_alias="sentAt")
     acknowledged_at: datetime | None = Field(default=None, serialization_alias="acknowledgedAt")
@@ -268,6 +269,11 @@ class DocumentDeliveryListResponse(BaseModel):
 
 
 class DocumentDeliverySendResponse(BaseModel):
+    delivery: DocumentDeliveryItemResponse
+    push: ProviderPushDispatchResult
+
+
+class DocumentDeliveryReviewResponse(BaseModel):
     delivery: DocumentDeliveryItemResponse
     push: ProviderPushDispatchResult
 

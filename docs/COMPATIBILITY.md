@@ -61,7 +61,7 @@ Env: `TELEBIRR_*`, `API_PUBLIC_URL` (see `.env.example`). HMAC `skipGatewayVerif
 | booking create (`setOrder` unpaid) | `POST /api/v1/bookings` |
 | booking accept/reject/status upsert | `POST /api/v1/bookings/{id}/accept\|reject\|status\|assign-handyman` |
 | `review_customer` insert | `POST /api/v1/reviews` |
-| FCM token update | `PUT /api/v1/customers/me/fcm-token` / `providers/me/fcm-token` |
+| FCM token update | `PATCH /api/v1/customers/me` / `PATCH /api/v1/providers/me` with body `{ fcmToken }` — the old `PUT .../fcm-token` routes do not exist |
 
 ### Client flags (`zemen_service` dotenv)
 

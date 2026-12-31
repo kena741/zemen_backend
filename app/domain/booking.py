@@ -35,6 +35,46 @@ class BookingDetailDomain:
     admin_note: str | None = None
     is_archived: bool = False
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # Admin booking detail fields
+    sub_total: float | None = None
+    discount: str | None = None
+    service_image: str | None = None
+    otp: str | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    reason: str | None = None
+    provider_myself: bool = False
+    extra_charge_amount: str | None = None
+    extra_charge_model: dict[str, Any] | None = None
+    coupon: str | None = None
+    current_period_start: datetime | None = None
+    current_period_end: datetime | None = None
+    next_cycle_due: bool = False
+    archive_note: str | None = None
+    service_proof: dict[str, Any] | None = None
+    hold_time: list[Any] | None = None
+    payment_id: str | None = None
+    hire_stage: str | None = None
+    testing_started_at: datetime | None = None
+    testing_ends_at: datetime | None = None
+    hire_cancelled_from: str | None = None
+    needs_discussion: bool | None = None
+    clearance_meta: dict[str, Any] | None = None
+    clearance_suggestion: dict[str, Any] | None = None
+    company_name: str | None = None
+    from_ereft: bool = False
+    customer_user_id: UUID | None = None
+    provider_user_id: UUID | None = None
+
+
+@dataclass
+class BookingDocumentDomain:
+    id: UUID
+    booking_id: UUID
+    doc_type: str
+    storage_url: str
+    file_name: str | None = None
+    uploaded_at: datetime | None = None
 
 
 @dataclass

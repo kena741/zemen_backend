@@ -136,6 +136,7 @@ class ProviderBookingHistoryItemDomain:
     booking_date: datetime
     customer_id: UUID | None
     customer_name: str
+    hire_stage: str | None = None
     hired_before: bool = False
     prior_completed_count: int = 0
     is_past_hire: bool = False

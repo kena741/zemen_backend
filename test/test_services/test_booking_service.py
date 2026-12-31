@@ -1,6 +1,6 @@
 """Unit tests for BookingAdminService."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -336,6 +336,89 @@ async def test_update_note_success(booking_service, mock_context):
 
     result = await service.update_note(booking_id, "Urgent customer call handled", ctx=mock_context)
     assert result.admin_note == "Urgent customer call handled"
+
+
+@pytest.mark.asyncio
+async def test_patch_booking_hire_stage_and_appends_note(booking_service, mock_context):
+    service, bkg_repo, _, _, _, _, _ = booking_service
+    booking_id = uuid4()
+    booking = BookingDetailDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=uuid4(),
+        status="pending",
+        hire_stage="upcoming",
+        admin_note="Existing note",
+    )
+    bkg_repo.get_by_id_enriched = AsyncMock(return_value=booking)
+    bkg_repo.update_fields = AsyncMock(return_value=booking)
+
+    await service.patch_booking(
+        booking_id,
+        hire_stage="hired",
+        admin_note="dec 19",
+        ctx=mock_context,
+    )
+
+    bkg_repo.update_fields.assert_awaited_once_with(
+        booking_id,
+        {"hire_stage": "hired", "admin_note": "Existing note\ndec 19"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_patch_booking_testing_sets_default_window(booking_service, mock_context):
+    service, bkg_repo, _, _, _, _, _ = booking_service
+    booking_id = uuid4()
+    booking = BookingDetailDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=uuid4(),
+        testing_started_at=None,
+        testing_ends_at=None,
+    )
+    bkg_repo.get_by_id_enriched = AsyncMock(return_value=booking)
+    bkg_repo.update_fields = AsyncMock(return_value=booking)
+
+    await service.patch_booking(booking_id, hire_stage="testing", ctx=mock_context)
+
+    values = bkg_repo.update_fields.await_args.args[1]
+    assert values["hire_stage"] == "testing"
+    assert values["testing_started_at"] is not None
+    assert values["testing_ends_at"] - values["testing_started_at"] == timedelta(days=2)
+
+
+@pytest.mark.asyncio
+async def test_patch_booking_cancelled_records_prior_stage(booking_service, mock_context):
+    service, bkg_repo, _, _, _, _, _ = booking_service
+    booking_id = uuid4()
+    booking = BookingDetailDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=uuid4(),
+        hire_stage="testing",
+    )
+    bkg_repo.get_by_id_enriched = AsyncMock(return_value=booking)
+    bkg_repo.update_fields = AsyncMock(return_value=booking)
+
+    await service.patch_booking(booking_id, hire_stage="cancelled", ctx=mock_context)
+
+    values = bkg_repo.update_fields.await_args.args[1]
+    assert values == {"hire_stage": "cancelled", "hire_cancelled_from": "testing"}
+
+
+@pytest.mark.asyncio
+async def test_patch_booking_rejects_empty_payload(booking_service, mock_context):
+    service, bkg_repo, _, _, _, _, _ = booking_service
+    booking_id = uuid4()
+    bkg_repo.get_by_id_enriched = AsyncMock(
+        return_value=BookingDetailDomain(id=booking_id, provider_id=uuid4())
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await service.patch_booking(booking_id, ctx=mock_context)
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "No booking changes provided"
 
 
 @pytest.mark.asyncio

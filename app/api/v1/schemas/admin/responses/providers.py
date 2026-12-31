@@ -166,6 +166,7 @@ class ProviderBookingHistoryItemResponse(BaseModel):
     booking_date: datetime = Field(serialization_alias="bookingDate")
     customer_id: UUID | None = Field(default=None, serialization_alias="customerId")
     customer_name: str = Field(serialization_alias="customerName")
+    hire_stage: str | None = Field(default=None, serialization_alias="hireStage")
     hired_before: bool = Field(default=False, serialization_alias="hiredBefore")
     prior_completed_count: int = Field(default=0, serialization_alias="priorCompletedCount")
     is_past_hire: bool = Field(default=False, serialization_alias="isPastHire")
@@ -248,6 +249,7 @@ class DocumentDeliveryItemResponse(BaseModel):
     status: str = "sent"
     note: str | None = None
     signed_document_url: str | None = Field(default=None, serialization_alias="signedDocumentUrl")
+    rejection_reason: str | None = Field(default=None, serialization_alias="rejectionReason")
     sent_by: UUID | None = Field(default=None, serialization_alias="sentBy")
     sent_at: datetime = Field(serialization_alias="sentAt")
     acknowledged_at: datetime | None = Field(default=None, serialization_alias="acknowledgedAt")
@@ -268,6 +270,11 @@ class DocumentDeliveryListResponse(BaseModel):
 
 
 class DocumentDeliverySendResponse(BaseModel):
+    delivery: DocumentDeliveryItemResponse
+    push: ProviderPushDispatchResult
+
+
+class DocumentDeliveryReviewResponse(BaseModel):
     delivery: DocumentDeliveryItemResponse
     push: ProviderPushDispatchResult
 

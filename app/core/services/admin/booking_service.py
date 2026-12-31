@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,6 +18,7 @@ from app.core.services import chapa_client
 from app.core.services.admin.audit_service import AdminAuditService
 from app.domain.booking import (
     BookingDetailDomain,
+    BookingDocumentDomain,
     BookingTransitionResultDomain,
     BookingWalletLedgerItemDomain,
     CommissionConfigDomain,
@@ -63,10 +64,100 @@ class BookingAdminService:
             limit=limit,
         )
 
+    # Clearance / recurring commission rules (same as admin web booking-admin-commission.ts).
+    CLEARANCE_UNDER = 20000.0
+    CLEARANCE_FEE_UNDER = 1000.0
+    CLEARANCE_FEE_AT_OR_ABOVE = 2000.0
+    CLEARANCE_AGREEMENT_PCT_EREFT = 30.0
+    CLEARANCE_AGREEMENT_PCT_OTHER = 15.0
+    BOOKING_DOC_TYPES = {
+        "health",
+        "fdre_police",
+        "guarantor_teyaz",
+        "both_side_agreement",
+        "payment_policy",
+    }
+
+    @classmethod
+    def is_ereft_company(cls, company_name: str | None) -> bool:
+        return "ereft" in (company_name or "").strip().lower()
+
+    @classmethod
+    def suggest_clearance(
+        cls,
+        provider_salary: float,
+        from_ereft: bool,
+        payment_plan: str,
+        is_first_month: bool = True,
+    ) -> dict[str, float]:
+        salary = max(0.0, round(float(provider_salary), 2))
+        platform_fee = (
+            cls.CLEARANCE_FEE_UNDER
+            if salary < cls.CLEARANCE_UNDER
+            else cls.CLEARANCE_FEE_AT_OR_ABOVE
+        )
+        customer_monthly = round(salary + platform_fee, 2)
+        pct = cls.CLEARANCE_AGREEMENT_PCT_EREFT if from_ereft else cls.CLEARANCE_AGREEMENT_PCT_OTHER
+        agreement_rate = pct / 100.0
+        agreement_fee = round(agreement_rate * salary, 2) if is_first_month else 0.0
+        first_month_total = round(customer_monthly + agreement_fee, 2)
+        half_monthly = round(customer_monthly * 0.5, 2)
+        base = half_monthly if payment_plan == "half" else customer_monthly
+        return {
+            "platformFee": platform_fee,
+            "customerMonthly": customer_monthly,
+            "agreementFee": agreement_fee,
+            "agreementRate": agreement_rate,
+            "firstDayDue": round(base + agreement_fee, 2),
+            "biweeklyDue": half_monthly,
+            "monthStartDue": customer_monthly,
+            "firstMonthTotal": first_month_total,
+        }
+
+    @classmethod
+    def compute_clearance_meta(
+        cls,
+        provider_salary: float,
+        payment_plan: str,
+        from_ereft: bool,
+        reminder_log: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        suggestion = cls.suggest_clearance(
+            provider_salary, from_ereft, payment_plan, is_first_month=True
+        )
+        meta: dict[str, Any] = {
+            "providerSalary": round(float(provider_salary), 2),
+            "paymentPlan": payment_plan,
+            "fromEreft": from_ereft,
+            "customerMonthly": suggestion["customerMonthly"],
+            "platformFee": suggestion["platformFee"],
+            "agreementFeeFirstMonth": suggestion["agreementFee"],
+        }
+        if reminder_log is not None:
+            meta["reminderLog"] = reminder_log
+        return meta
+
+    def _enrich_clearance(self, b: BookingDetailDomain) -> None:
+        meta = dict(b.clearance_meta) if isinstance(b.clearance_meta, dict) else None
+        from_ereft = bool(meta.get("fromEreft")) if meta else False
+        if not from_ereft:
+            from_ereft = self.is_ereft_company(b.company_name)
+        b.from_ereft = from_ereft
+        if meta:
+            meta["fromEreft"] = from_ereft
+            b.clearance_meta = meta
+            salary = meta.get("providerSalary")
+            plan = meta.get("paymentPlan") if meta.get("paymentPlan") in ("half", "full") else "half"
+            if salary is not None:
+                b.clearance_suggestion = self.suggest_clearance(
+                    float(salary), from_ereft, plan, is_first_month=True
+                )
+
     async def get_booking(self, booking_id: UUID) -> BookingDetailDomain:
         b = await self.booking_repo.get_by_id_enriched(booking_id)
         if not b:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+        self._enrich_clearance(b)
         return b
 
     async def create_booking(
@@ -345,6 +436,209 @@ class BookingAdminService:
             ctx=ctx,
         )
         return await self.get_booking(booking_id)
+
+    async def patch_booking(
+        self,
+        booking_id: UUID,
+        *,
+        provider_id: UUID | None = None,
+        customer_id: UUID | None = None,
+        clearance_meta: dict[str, Any] | None = None,
+        admin_commission: float | None = None,
+        hire_stage: str | None = None,
+        testing_started_at: datetime | None = None,
+        testing_ends_at: datetime | None = None,
+        admin_note: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> BookingDetailDomain:
+        booking = await self.get_booking(booking_id)
+        values: dict[str, Any] = {}
+
+        if admin_commission is not None:
+            if admin_commission < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="adminCommission cannot be negative",
+                )
+            values["admin_commission"] = Decimal(str(admin_commission))
+
+        if hire_stage is not None:
+            if hire_stage not in {"upcoming", "testing", "hired", "cancelled"}:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="hireStage must be one of: upcoming, testing, hired, cancelled",
+                )
+            values["hire_stage"] = hire_stage
+            if hire_stage == "cancelled":
+                current_stage = booking.hire_stage
+                values["hire_cancelled_from"] = (
+                    current_stage
+                    if current_stage in {"upcoming", "testing", "hired"}
+                    else "upcoming"
+                )
+
+        testing_start = testing_started_at or booking.testing_started_at
+        testing_end = testing_ends_at or booking.testing_ends_at
+        if hire_stage == "testing":
+            now = datetime.now(timezone.utc)
+            if testing_start is None and testing_end is None:
+                testing_start = now
+                testing_end = now + timedelta(days=2)
+            elif testing_start is None:
+                testing_start = testing_end - timedelta(days=2)
+            elif testing_end is None:
+                testing_end = testing_start + timedelta(days=2)
+        if testing_started_at is not None:
+            values["testing_started_at"] = testing_start
+        if testing_ends_at is not None:
+            values["testing_ends_at"] = testing_end
+        if hire_stage == "testing":
+            if values.get("testing_started_at") is None and booking.testing_started_at is None:
+                values["testing_started_at"] = testing_start
+            if values.get("testing_ends_at") is None and booking.testing_ends_at is None:
+                values["testing_ends_at"] = testing_end
+        if testing_start is not None and testing_end is not None:
+            start_cmp = (
+                testing_start.replace(tzinfo=timezone.utc)
+                if testing_start.tzinfo is None
+                else testing_start
+            )
+            end_cmp = (
+                testing_end.replace(tzinfo=timezone.utc)
+                if testing_end.tzinfo is None
+                else testing_end
+            )
+            if end_cmp < start_cmp:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="testingEndsAt must be on or after testingStartedAt",
+                )
+
+        if admin_note is not None:
+            note = admin_note.strip()
+            if note:
+                previous_note = (booking.admin_note or "").strip()
+                values["admin_note"] = f"{previous_note}\n{note}" if previous_note else note
+
+        if provider_id is not None and provider_id != booking.provider_id:
+            provider = await self.provider_repo.get_by_id(provider_id)
+            if not provider:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+            values["provider_id"] = provider_id
+
+        if customer_id is not None and customer_id != booking.customer_id:
+            customer = await self.customer_repo.get_by_id(customer_id)
+            if not customer:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
+            values["customer_id"] = customer_id
+
+        if clearance_meta is not None:
+            try:
+                salary = float(clearance_meta.get("providerSalary"))
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="providerSalary must be a number",
+                )
+            if salary < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="providerSalary cannot be negative",
+                )
+            plan = clearance_meta.get("paymentPlan")
+            if plan not in ("half", "full"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="paymentPlan must be 'half' or 'full'",
+                )
+            existing_meta = booking.clearance_meta if isinstance(booking.clearance_meta, dict) else {}
+            from_ereft = bool(existing_meta.get("fromEreft")) or self.is_ereft_company(
+                booking.company_name
+            )
+            computed = self.compute_clearance_meta(
+                salary,
+                plan,
+                from_ereft,
+                reminder_log=existing_meta.get("reminderLog") if isinstance(existing_meta.get("reminderLog"), dict) else None,
+            )
+            values["clearance_meta"] = computed
+            values["admin_commission"] = Decimal(str(computed["platformFee"]))
+
+        if not values:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No booking changes provided",
+            )
+
+        updated = await self.booking_repo.update_fields(booking_id, values)
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+        await self.audit_service.log_action(
+            action="booking.update",
+            resource_type="booking",
+            resource_id=str(booking_id),
+            summary=f"Updated booking {booking_id}",
+            metadata={"fields": sorted(values.keys())},
+            ctx=ctx,
+        )
+        return await self.get_booking(booking_id)
+
+    async def list_documents(self, booking_id: UUID) -> list[BookingDocumentDomain]:
+        await self.get_booking(booking_id)
+        return await self.booking_repo.list_documents(booking_id)
+
+    async def add_document(
+        self,
+        booking_id: UUID,
+        *,
+        doc_type: str,
+        storage_url: str,
+        file_name: str | None = None,
+        ctx: AdminContext | None = None,
+    ) -> BookingDocumentDomain:
+        doc_type = (doc_type or "").strip()
+        storage_url = (storage_url or "").strip()
+        if doc_type not in self.BOOKING_DOC_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"docType must be one of: {', '.join(sorted(self.BOOKING_DOC_TYPES))}",
+            )
+        if not storage_url:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="storageUrl is required",
+            )
+        await self.get_booking(booking_id)
+        doc = await self.booking_repo.upsert_document(
+            booking_id, doc_type, storage_url, (file_name or "").strip() or None
+        )
+        await self.audit_service.log_action(
+            action="booking.document_upload",
+            resource_type="booking",
+            resource_id=str(booking_id),
+            summary=f"Uploaded {doc_type} document for booking {booking_id}",
+            ctx=ctx,
+        )
+        return doc
+
+    async def delete_document(
+        self,
+        booking_id: UUID,
+        doc_id: UUID,
+        ctx: AdminContext | None = None,
+    ) -> None:
+        await self.get_booking(booking_id)
+        deleted = await self.booking_repo.delete_document(booking_id, doc_id)
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        await self.audit_service.log_action(
+            action="booking.document_delete",
+            resource_type="booking",
+            resource_id=str(booking_id),
+            summary=f"Deleted document {doc_id} from booking {booking_id}",
+            ctx=ctx,
+        )
 
     async def delete_booking(
         self,

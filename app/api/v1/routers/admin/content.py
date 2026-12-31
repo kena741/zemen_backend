@@ -20,6 +20,7 @@ from app.api.v1.schemas.admin.requests.content import (
     UpdateBannerRequest,
     UpdateBlogCommentRequest,
     UpdateBlogPostRequest,
+    UpdateTrackerColumnRequest,
 )
 from app.api.v1.schemas.admin.responses.content import (
     BannerListResponse,
@@ -413,8 +414,46 @@ async def add_tracker_column(
         key=body.key,
         label=body.label,
         column_type=body.column_type,
+        sheet_id=body.sheet_id,
+        options=body.options,
         ctx=ctx,
     )
+    return MarketingColumnResponseItem.model_validate(col)
+
+
+@router.patch(
+    "/marketing-tracker/columns/{column_id}",
+    response_model=MarketingColumnResponseItem,
+    operation_id="admin_marketing_tracker_update_column",
+    summary="Update a marketing tracker column label, type, or width",
+)
+async def update_tracker_column(
+    column_id: UUID,
+    body: UpdateTrackerColumnRequest,
+    ctx: CanWriteCatalog,
+    db: Db,
+) -> MarketingColumnResponseItem:
+    fields = set(body.model_fields_set)
+    if "columnType" in fields:
+        fields.add("column_type")
+    if "widthPx" in fields:
+        fields.add("width_px")
+    updates: dict[str, Any] = {}
+    if "label" in fields:
+        updates["label"] = body.label
+    if "column_type" in fields:
+        updates["column_type"] = body.column_type
+    if "width_px" in fields:
+        updates["width_px"] = body.width_px
+    if "options" in fields:
+        updates["options"] = body.options
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one of label, columnType, widthPx or options is required",
+        )
+    service = _get_content_service(db)
+    col = await service.update_tracker_column(column_id, updates, ctx=ctx)
     return MarketingColumnResponseItem.model_validate(col)
 
 

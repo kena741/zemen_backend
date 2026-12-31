@@ -22,6 +22,8 @@ BookingStatus = Literal[
 ]
 
 from app.api.v1.schemas.admin.requests.bookings import (
+    BookingDocumentCreateRequest,
+    BookingPatchRequest,
     BookingPaymentWebhookRequest,
     CreateBookingRequest,
     InitiateBookingPaymentRequest,
@@ -33,6 +35,8 @@ from app.api.v1.schemas.admin.requests.bookings import (
 )
 from app.api.v1.schemas.admin.responses.bookings import (
     BookingDetailResponseItem,
+    BookingDocumentListResponse,
+    BookingDocumentResponse,
     BookingListResponse,
     BookingPaymentInitiateResponse,
     BookingSingleResponse,
@@ -41,6 +45,7 @@ from app.api.v1.schemas.admin.responses.bookings import (
     BookingWalletLedgerResponse,
     CommissionConfigResponse,
 )
+from app.domain.booking import BookingDocumentDomain
 from app.core.security.admin_deps import AdminContext, require_admin_permission
 from app.core.services import chapa_client
 from app.core.services.admin.audit_service import AdminAuditService
@@ -168,6 +173,98 @@ async def get_booking(
     service = _get_booking_service(db)
     booking = await service.get_booking(booking_id)
     return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(booking))
+
+
+def _document_out(doc: BookingDocumentDomain) -> BookingDocumentResponse:
+    return BookingDocumentResponse(
+        id=doc.id,
+        type=doc.doc_type,
+        url=doc.storage_url,
+        file_name=doc.file_name,
+        uploaded_at=doc.uploaded_at,
+    )
+
+
+@router.patch(
+    "/bookings/{booking_id}",
+    response_model=BookingSingleResponse,
+    operation_id="admin_bookings_patch",
+    summary="Update booking provider, customer, clearance, hire stage, or admin note",
+)
+async def patch_booking(
+    booking_id: UUID,
+    body: BookingPatchRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> BookingSingleResponse:
+    service = _get_booking_service(db)
+    updated = await service.patch_booking(
+        booking_id,
+        provider_id=body.provider_id,
+        customer_id=body.customer_id,
+        clearance_meta=body.clearance_meta.model_dump(by_alias=True) if body.clearance_meta else None,
+        admin_commission=body.admin_commission,
+        hire_stage=body.hire_stage,
+        testing_started_at=body.testing_started_at,
+        testing_ends_at=body.testing_ends_at,
+        admin_note=body.admin_note,
+        ctx=ctx,
+    )
+    return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(updated))
+
+
+@router.get(
+    "/bookings/{booking_id}/documents",
+    response_model=BookingDocumentListResponse,
+    operation_id="admin_bookings_list_documents",
+    summary="List admin-managed documents attached to a booking",
+)
+async def list_booking_documents(
+    booking_id: UUID,
+    _: CanReadBookings,
+    db: Db,
+) -> BookingDocumentListResponse:
+    service = _get_booking_service(db)
+    docs = await service.list_documents(booking_id)
+    return BookingDocumentListResponse(data=[_document_out(d) for d in docs])
+
+
+@router.post(
+    "/bookings/{booking_id}/documents",
+    operation_id="admin_bookings_add_document",
+    summary="Upload or replace a booking document record",
+)
+async def add_booking_document(
+    booking_id: UUID,
+    body: BookingDocumentCreateRequest,
+    ctx: CanWriteBookings,
+    db: Db,
+) -> dict[str, Any]:
+    service = _get_booking_service(db)
+    doc = await service.add_document(
+        booking_id,
+        doc_type=body.doc_type,
+        storage_url=body.storage_url,
+        file_name=body.file_name,
+        ctx=ctx,
+    )
+    return {"ok": True, "data": _document_out(doc).model_dump(by_alias=True)}
+
+
+@router.delete(
+    "/bookings/{booking_id}/documents",
+    operation_id="admin_bookings_delete_document",
+    summary="Delete a booking document by docId query parameter",
+)
+async def delete_booking_document(
+    booking_id: UUID,
+    ctx: CanWriteBookings,
+    db: Db,
+    doc_id: UUID = Query(alias="docId"),
+) -> dict[str, Any]:
+    service = _get_booking_service(db)
+    await service.delete_document(booking_id, doc_id, ctx=ctx)
+    return {"ok": True}
 
 
 @router.patch(

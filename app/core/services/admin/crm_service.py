@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 
@@ -24,6 +24,55 @@ class JobRequestAdminService:
 
     async def list_job_requests(self) -> list[JobRequestDomain]:
         return await self.job_repo.list_all_enriched()
+
+    async def create_job_request(
+        self,
+        *,
+        customer_id: UUID,
+        title: str,
+        description: str | None = None,
+        price: str | None = None,
+        category_id: str | None = None,
+        sub_category_id: UUID | None = None,
+        open_for_bidding: bool = True,
+        ctx: AdminContext | None = None,
+    ) -> JobRequestDomain:
+        job_id = str(uuid4())
+        price_text = price.strip() if isinstance(price, str) and price.strip() else None
+        created = await self.job_repo.create_job(
+            {
+                "id": job_id,
+                "customer_id": customer_id,
+                "title": title.strip(),
+                "description": description.strip() if isinstance(description, str) else description,
+                "price": price_text,
+                "status": "accepted" if open_for_bidding else "pending",
+                "accepted": False,
+                # Admin-created job requests skip the mobile job fee.
+                "is_paid": True,
+                "bid_list": [],
+                "bid_price": "0",
+                "service_model_list": [
+                    {
+                        "categoryId": category_id,
+                        "subCategoryId": str(sub_category_id) if sub_category_id else None,
+                    }
+                ],
+            }
+        )
+        await self.audit_service.log_action(
+            action="job_request.create",
+            resource_type="job_request",
+            resource_id=job_id,
+            summary=f"Admin created job request {job_id}",
+            metadata={
+                "customer_id": str(customer_id),
+                "title": title.strip(),
+                "status": created.status,
+            },
+            ctx=ctx,
+        )
+        return await self.job_repo.get_by_id_enriched(job_id) or created
 
     async def update_job_request(
         self,

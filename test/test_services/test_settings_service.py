@@ -330,3 +330,27 @@ async def test_nav_action_counts():
     assert counts.total == 22
     assert counts.to_dict()["/admin/finance/payout-request"] == 2
 
+
+
+async def test_update_setting_keeps_redacted_secrets(mock_admin_ctx):
+    """GET removes secret keys, so a full-section save must not drop the stored secret."""
+    app_settings_repo = AsyncMock()
+    app_settings_repo.get_setting_by_id.return_value = AppSettingDomain(
+        id="payment", data={"chapa_secret_key": "sk_live", "chapa_enabled": True}
+    )
+    app_settings_repo.upsert_setting.side_effect = lambda setting_id, data: AppSettingDomain(
+        id=setting_id, data=data
+    )
+    service = SettingsAdminService(
+        app_settings_repo=app_settings_repo,
+        language_repo=AsyncMock(),
+        mobile_config_repo=AsyncMock(),
+        coupon_repo=AsyncMock(),
+        nav_action_counts_repo=AsyncMock(),
+        audit_service=AsyncMock(),
+    )
+
+    await service.update_setting("payment", {"chapa_enabled": False}, ctx=mock_admin_ctx)
+
+    saved = app_settings_repo.upsert_setting.await_args.kwargs["data"]
+    assert saved == {"chapa_enabled": False, "chapa_secret_key": "sk_live"}

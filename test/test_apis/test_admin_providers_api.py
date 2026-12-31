@@ -194,6 +194,7 @@ def test_list_provider_bookings_serializes_stats_and_repeat_customers(
                 customer_id=cust_id,
                 service_name="Plumbing",
                 status="pending",
+                hire_stage="hired",
                 payment_status="pending_payment",
                 payment_completed=False,
                 price=150.0,
@@ -214,6 +215,7 @@ def test_list_provider_bookings_serializes_stats_and_repeat_customers(
     assert res.status_code == 200
     body = res.json()
     assert len(body["data"]) == 2
+    assert any(item["hireStage"] == "hired" for item in body["data"])
     assert body["stats"] == {
         "totalBookings": 2,
         "completedBookings": 1,

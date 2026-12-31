@@ -231,3 +231,112 @@ def test_marketing_tracker_workspace_and_sheet_api(api_client, content_admin_con
         del_res = client.delete(f"/api/v1/admin/marketing-tracker/sheets/{sheet_id}")
         assert del_res.status_code == 200
         assert del_res.json() == {"ok": True}
+
+
+def test_marketing_tracker_column_create_and_update_api(api_client, content_admin_context):
+    sheet_id = uuid4()
+    column_id = uuid4()
+    created_domain = MarketingColumnDomain(
+        id=column_id,
+        sheet_id=sheet_id,
+        key="status",
+        label="Status",
+        column_type="boolean",
+        position=4,
+        is_system=False,
+    )
+    updated_domain = MarketingColumnDomain(
+        id=column_id,
+        sheet_id=sheet_id,
+        key="status",
+        label="Stage",
+        column_type="boolean",
+        position=4,
+        is_system=False,
+        width_px=420,
+    )
+
+    with patch("app.api.v1.routers.admin.content._get_content_service") as mock_svc_getter:
+        mock_svc = mock_svc_getter.return_value
+        mock_svc.add_tracker_column = AsyncMock(return_value=created_domain)
+        mock_svc.update_tracker_column = AsyncMock(return_value=updated_domain)
+
+        db = ApiTestDbSession()
+        client = api_client(admin_context=content_admin_context, db_session=db)
+
+        create_res = client.post(
+            "/api/v1/admin/marketing-tracker/columns",
+            json={
+                "sheetId": str(sheet_id),
+                "key": "status",
+                "label": "Status",
+                "columnType": "boolean",
+            },
+        )
+        assert create_res.status_code == 201
+        create_data = create_res.json()
+        assert create_data["sheetId"] == str(sheet_id)
+        assert create_data["columnType"] == "boolean"
+        assert create_data["options"] == []
+        add_kwargs = mock_svc.add_tracker_column.await_args.kwargs
+        assert add_kwargs["sheet_id"] == sheet_id
+        assert add_kwargs["column_type"] == "boolean"
+        assert add_kwargs["options"] is None
+
+        update_res = client.patch(
+            f"/api/v1/admin/marketing-tracker/columns/{column_id}",
+            json={"label": "Stage", "columnType": "boolean", "widthPx": 420},
+        )
+        assert update_res.status_code == 200
+        update_data = update_res.json()
+        assert update_data["label"] == "Stage"
+        assert update_data["widthPx"] == 420
+        update_args = mock_svc.update_tracker_column.await_args
+        assert update_args.args[0] == column_id
+        assert update_args.args[1] == {
+            "label": "Stage",
+            "column_type": "boolean",
+            "width_px": 420,
+        }
+
+        dropdown_domain = MarketingColumnDomain(
+            id=column_id,
+            sheet_id=sheet_id,
+            key="stage",
+            label="Stage",
+            column_type="dropdown",
+            position=4,
+            is_system=False,
+            options=["New", "Won"],
+        )
+        mock_svc.add_tracker_column.return_value = dropdown_domain
+        mock_svc.update_tracker_column.return_value = dropdown_domain
+        dropdown_res = client.post(
+            "/api/v1/admin/marketing-tracker/columns",
+            json={
+                "sheetId": str(sheet_id),
+                "key": "stage",
+                "label": "Stage",
+                "columnType": "dropdown",
+                "options": ["New", "Won"],
+            },
+        )
+        assert dropdown_res.status_code == 201
+        assert dropdown_res.json()["options"] == ["New", "Won"]
+        assert mock_svc.add_tracker_column.await_args.kwargs["options"] == ["New", "Won"]
+
+        dropdown_update = client.patch(
+            f"/api/v1/admin/marketing-tracker/columns/{column_id}",
+            json={"options": ["New", "Won"]},
+        )
+        assert dropdown_update.status_code == 200
+        assert dropdown_update.json()["options"] == ["New", "Won"]
+        assert mock_svc.update_tracker_column.await_args.args[1] == {
+            "options": ["New", "Won"]
+        }
+
+        empty_res = client.patch(
+            f"/api/v1/admin/marketing-tracker/columns/{column_id}",
+            json={},
+        )
+        assert empty_res.status_code == 400

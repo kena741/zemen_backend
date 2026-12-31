@@ -47,7 +47,10 @@ uv run python scripts/self_check.py
 uv run pytest
 ```
 
-## Phase 0 routes
+## Phase 0 routes (historical)
+
+This table is the first route set only. The live staging API has 288 paths /
+377 operations (29 Dec 2026). Use `/docs` or `/openapi.json` for the full list.
 
 | Method | Path | Auth |
 |--------|------|------|
@@ -79,13 +82,13 @@ Verify `purpose`: `wallet`, `activation`, `booking`, `tier`, `featured`.
 
 Automated deployment pipelines following the `zuludine-backend` pattern:
 
-* **Staging Pipeline:** [`cloudbuild-staging.yaml`](file:///home/daniel/zulu-tech/zemen_backend/cloudbuild-staging.yaml)
+* **Staging Pipeline:** [`cloudbuild-staging.yaml`](cloudbuild-staging.yaml)
   * Triggers on staging branch/tag.
   * Runs tests and self-check.
   * Builds and pushes image to Artifact Registry (`backend-staging`).
   * Deploys to Cloud Run service `zemen-service-backend-staging` with `ENVIRONMENT=staging` and `STAGING_DATABASE_URL` from Secret Manager.
 
-* **Production Pipeline:** [`cloudbuild-production.yaml`](file:///home/daniel/zulu-tech/zemen_backend/cloudbuild-production.yaml)
+* **Production Pipeline:** [`cloudbuild-production.yaml`](cloudbuild-production.yaml)
   * Triggers on `main` branch or release tag.
   * Runs tests and self-check.
   * Builds and pushes image to Artifact Registry (`backend-prod`).

@@ -84,12 +84,14 @@ class MarketingColumnResponseItem(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
+    sheet_id: UUID | None = Field(default=None, serialization_alias="sheetId")
     key: str
     label: str
     column_type: str = Field(serialization_alias="columnType")
     position: int
     is_system: bool = Field(serialization_alias="isSystem")
     width_px: int | None = Field(default=None, serialization_alias="widthPx")
+    options: list[str] = Field(default_factory=list)
 
 
 class MarketingRowResponseItem(BaseModel):

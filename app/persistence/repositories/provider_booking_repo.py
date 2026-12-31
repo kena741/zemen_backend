@@ -49,6 +49,7 @@ class ProviderBookingRepository(BaseRepository[BookedService, ProviderBookingHis
             booking_date=entity.booking_date,
             customer_id=entity.customer_id,
             customer_name=self._customer_name(customer),
+            hire_stage=entity.hire_stage,
             is_past_hire=is_past,
             note=entity.description,
             follow_up=entity.admin_note,

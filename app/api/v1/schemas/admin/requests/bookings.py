@@ -45,6 +45,36 @@ class UpdateBookingNoteRequest(BaseModel):
     admin_note: str | None = Field(default=None, alias="adminNote")
 
 
+class ClearanceMetaInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    provider_salary: float = Field(alias="providerSalary", ge=0)
+    payment_plan: Literal["half", "full"] = Field(alias="paymentPlan")
+
+
+class BookingPatchRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    provider_id: UUID | None = Field(default=None, alias="providerId")
+    customer_id: UUID | None = Field(default=None, alias="customerId")
+    clearance_meta: ClearanceMetaInput | None = Field(default=None, alias="clearanceMeta")
+    admin_commission: float | None = Field(default=None, alias="adminCommission", ge=0)
+    hire_stage: Literal["upcoming", "testing", "hired", "cancelled"] | None = Field(
+        default=None, alias="hireStage"
+    )
+    testing_started_at: datetime | None = Field(default=None, alias="testingStartedAt")
+    testing_ends_at: datetime | None = Field(default=None, alias="testingEndsAt")
+    admin_note: str | None = Field(default=None, alias="adminNote")
+
+
+class BookingDocumentCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    doc_type: str = Field(alias="docType")
+    storage_url: str = Field(alias="storageUrl")
+    file_name: str | None = Field(default=None, alias="fileName")
+
+
 class InitiateBookingPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

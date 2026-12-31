@@ -31,6 +31,63 @@ def _slugify(text: str) -> str:
     return re.sub(r"[-\s]+", "-", text).strip("-")
 
 
+_TRACKER_MIN_COLUMN_WIDTH = 80
+_TRACKER_MAX_COLUMN_WIDTH = 800
+
+
+_TRACKER_MAX_DROPDOWN_OPTIONS = 50
+_TRACKER_MAX_OPTION_LENGTH = 80
+
+
+def _normalize_tracker_column_type(value: str) -> str:
+    if value in ("yes-no", "boolean"):
+        return "boolean"
+    if value in ("text", "date", "dropdown"):
+        return value
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="column_type must be text, boolean, date, or dropdown",
+    )
+
+
+def _normalize_tracker_options(raw_options: Any) -> list[str]:
+    if raw_options is None:
+        return []
+    if not isinstance(raw_options, list):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="options must be a list of strings",
+        )
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_options:
+        if not isinstance(raw, str):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="options must be a list of strings",
+            )
+        option = raw.strip()
+        if not option:
+            continue
+        if len(option) > _TRACKER_MAX_OPTION_LENGTH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Each dropdown option must be at most {_TRACKER_MAX_OPTION_LENGTH} characters",
+            )
+        if option in seen:
+            continue
+        seen.add(option)
+        cleaned.append(option)
+
+    if len(cleaned) > _TRACKER_MAX_DROPDOWN_OPTIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A dropdown column can have at most {_TRACKER_MAX_DROPDOWN_OPTIONS} options",
+        )
+    return cleaned
+
+
 class ContentAdminService:
     def __init__(
         self,
@@ -263,7 +320,10 @@ class ContentAdminService:
         if not active_id or not any(s.id == active_id for s in sheets):
             active_id = sheets[0].id
 
-        columns = await self.tracker_repo.list_columns()
+        columns = await self.tracker_repo.list_columns(
+            sheet_id=active_id,
+            include_unassigned=active_id == sheets[0].id,
+        )
         rows = await self.tracker_repo.list_rows_for_sheet(active_id)
 
         return {
@@ -324,17 +384,156 @@ class ContentAdminService:
         key: str,
         label: str,
         column_type: str = "text",
+        sheet_id: UUID | None = None,
+        options: list[str] | None = None,
         ctx: AdminContext | None = None,
     ) -> MarketingColumnDomain:
-        col = await self.tracker_repo.add_column(key=key, label=label, column_type=column_type)
+        sheets = await self.tracker_repo.list_sheets()
+        if sheet_id is None:
+            sheet_id = sheets[0].id if sheets else None
+        elif not any(sheet.id == sheet_id for sheet in sheets):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sheet not found")
+
+        clean_label = label.strip()
+        if not clean_label:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="label is required"
+            )
+        normalized_type = _normalize_tracker_column_type(column_type)
+        normalized_options = _normalize_tracker_options(options)
+        if normalized_type == "dropdown":
+            if not normalized_options:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="At least one dropdown option is required",
+                )
+        else:
+            normalized_options = []
+
+        base_key = key.strip() or _slugify(clean_label).replace("-", "_") or "column"
+        existing_columns = await self.tracker_repo.list_columns(
+            sheet_id=sheet_id,
+            include_unassigned=bool(sheets) and sheet_id == sheets[0].id,
+        )
+        existing_keys = {column.key for column in existing_columns}
+        final_key = base_key
+        suffix = 2
+        while final_key in existing_keys:
+            final_key = f"{base_key}_{suffix}"
+            suffix += 1
+
+        col = await self.tracker_repo.add_column(
+            key=final_key,
+            label=clean_label,
+            column_type=normalized_type,
+            sheet_id=sheet_id,
+            options=normalized_options,
+        )
         await self.audit_service.log_action(
             action="marketing_column.create",
             resource_type="marketing_tracker_column",
             resource_id=str(col.id),
-            summary=f"Added column '{label}' ({key})",
+            summary=f"Added column '{clean_label}' ({final_key})",
             ctx=ctx,
         )
         return col
+
+    async def update_tracker_column(
+        self,
+        col_id: UUID,
+        updates: dict[str, Any],
+        ctx: AdminContext | None = None,
+    ) -> MarketingColumnDomain:
+        existing = await self.tracker_repo.get_column(col_id)
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Column not found")
+
+        clean: dict[str, Any] = {}
+        if "label" in updates:
+            raw_label = updates.get("label")
+            clean_label = raw_label.strip() if isinstance(raw_label, str) else ""
+            if not clean_label:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="label cannot be empty",
+                )
+            clean["label"] = clean_label
+
+        existing_type = _normalize_tracker_column_type(existing.column_type)
+        final_type = existing_type
+        if "column_type" in updates and updates.get("column_type") is not None:
+            normalized_type = _normalize_tracker_column_type(
+                str(updates["column_type"]).strip()
+            )
+            final_type = normalized_type
+            if normalized_type != existing_type:
+                clean["column_type"] = normalized_type
+
+        existing_options = list(existing.options or [])
+        options_changed = False
+        if final_type == "dropdown":
+            if "options" in updates:
+                normalized_options = _normalize_tracker_options(updates.get("options"))
+            else:
+                normalized_options = existing_options if existing_type == "dropdown" else []
+            if not normalized_options:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="At least one dropdown option is required",
+                )
+            if normalized_options != existing_options or "column_type" in clean:
+                clean["options"] = normalized_options
+                options_changed = normalized_options != existing_options
+        else:
+            if existing_options or "options" in updates:
+                clean["options"] = []
+
+        if "width_px" in updates:
+            raw_width = updates.get("width_px")
+            if raw_width is None:
+                clean["width_px"] = None
+            elif isinstance(raw_width, (int, float)) and not isinstance(raw_width, bool):
+                clean["width_px"] = max(
+                    _TRACKER_MIN_COLUMN_WIDTH,
+                    min(_TRACKER_MAX_COLUMN_WIDTH, int(round(raw_width))),
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="width_px must be a number or null",
+                )
+
+        if not clean:
+            return existing
+
+        updated = await self.tracker_repo.update_column(col_id, clean)
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Column not found")
+
+        type_changed = "column_type" in clean
+        if type_changed or options_changed:
+            target_sheet_id = existing.sheet_id
+            if target_sheet_id is None:
+                sheets = await self.tracker_repo.list_sheets()
+                target_sheet_id = sheets[0].id if sheets else None
+            if type_changed:
+                await self.tracker_repo.prune_column_values(target_sheet_id, existing.key)
+            else:
+                await self.tracker_repo.prune_column_values_excluding(
+                    target_sheet_id,
+                    existing.key,
+                    set(clean.get("options", [])),
+                )
+
+        await self.audit_service.log_action(
+            action="marketing_column.update",
+            resource_type="marketing_tracker_column",
+            resource_id=str(col_id),
+            summary=f"Updated column '{updated.label}' ({updated.key})",
+            metadata=clean,
+            ctx=ctx,
+        )
+        return updated
 
     async def delete_tracker_column(self, col_id: UUID, ctx: AdminContext | None = None) -> None:
         deleted = await self.tracker_repo.delete_column(col_id=col_id)

@@ -9,12 +9,16 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select, update
 
-from app.domain.booking import BookingDetailDomain, BookingWalletLedgerItemDomain
+from app.domain.booking import (
+    BookingDetailDomain,
+    BookingDocumentDomain,
+    BookingWalletLedgerItemDomain,
+)
 from app.persistence.repositories.base import BaseRepository
-from app.persistence.sqlalchemy.models.booking import BookedService
+from app.persistence.sqlalchemy.models.booking import BookedService, BookedServiceDocument
 from app.persistence.sqlalchemy.models.catalog import Service
 from app.persistence.sqlalchemy.models.finance import Payment, WalletTransaction
-from app.persistence.sqlalchemy.models.identity import Customer, Provider
+from app.persistence.sqlalchemy.models.identity import Company, Customer, Provider
 from app.persistence.sqlalchemy.models.social import Notification
 
 
@@ -31,6 +35,8 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         provider_phone: str | None = None,
         provider_email: str | None = None,
         service_title: str | None = None,
+        company_name: str | None = None,
+        payment_id: str | None = None,
     ) -> BookingDetailDomain:
         cust_name = customer_name or "Customer"
         return BookingDetailDomain(
@@ -47,6 +53,31 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             provider_email=provider_email,
             price=float(entity.price or 0.0),
             total_amount=float(entity.total_amount or entity.price or 0.0),
+            sub_total=float(entity.sub_total) if entity.sub_total is not None else None,
+            discount=entity.discount,
+            service_image=entity.service_image,
+            otp=entity.otp,
+            start_time=entity.start_time,
+            end_time=entity.end_time,
+            reason=entity.reason,
+            provider_myself=bool(entity.provider_myself),
+            extra_charge_amount=entity.extra_charge_amount,
+            extra_charge_model=entity.extra_charge_model,
+            coupon=entity.coupon,
+            current_period_start=entity.current_period_start,
+            current_period_end=entity.current_period_end,
+            next_cycle_due=bool(entity.next_cycle_due),
+            archive_note=entity.archive_note,
+            service_proof=entity.service_proof,
+            hold_time=entity.hold_time,
+            payment_id=payment_id,
+            hire_stage=entity.hire_stage,
+            testing_started_at=entity.testing_started_at,
+            testing_ends_at=entity.testing_ends_at,
+            hire_cancelled_from=entity.hire_cancelled_from,
+            needs_discussion=entity.needs_discussion,
+            clearance_meta=entity.clearance_meta,
+            company_name=company_name,
             quantity=entity.quantity,
             booking_date=entity.booking_date,
             payment_completed=entity.payment_completed,
@@ -126,6 +157,13 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         return items
 
     async def get_by_id_enriched(self, booking_id: UUID) -> BookingDetailDomain | None:
+        payment_id_sq = (
+            select(Payment.id)
+            .where(Payment.booking_id == BookedService.id)
+            .order_by(Payment.created_at.desc().nullslast())
+            .limit(1)
+            .scalar_subquery()
+        )
         stmt = (
             select(
                 BookedService,
@@ -134,15 +172,21 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
                 Provider.user_name.label("p_user"),
                 Provider.phone_number.label("p_phone"),
                 Provider.email.label("p_email"),
+                Provider.user_id.label("p_user_id"),
                 Customer.first_name.label("c_first"),
                 Customer.last_name.label("c_last"),
                 Customer.phone.label("c_phone"),
                 Customer.email.label("c_email"),
+                Customer.user_id.label("c_user_id"),
                 Service.service_name.label("srv_name"),
+                Company.name.label("co_name"),
+                Company.company_name.label("co_company_name"),
+                payment_id_sq.label("pay_id"),
             )
             .outerjoin(Provider, BookedService.provider_id == Provider.id)
             .outerjoin(Customer, BookedService.customer_id == Customer.id)
             .outerjoin(Service, BookedService.service_id == Service.id)
+            .outerjoin(Company, Company.provider_id == Provider.id)
             .where(BookedService.id == booking_id)
         )
         res = await self.session.execute(stmt)
@@ -156,15 +200,20 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             p_user,
             p_phone,
             p_email,
+            p_user_id,
             c_first,
             c_last,
             c_phone,
             c_email,
+            c_user_id,
             srv_name,
+            co_name,
+            co_company_name,
+            pay_id,
         ) = row
         prov_name = f"{p_first or ''} {p_last or ''}".strip() or p_user or "Provider"
-        cust_name = f"{c_first or ''} {c_last or ''}".strip() or f"{b.first_name} {b.last_name}".strip() or "Customer"
-        return self.to_domain(
+        cust_name = f"{c_first or ''} {c_last or ''}".strip() or "Customer"
+        domain = self.to_domain(
             b,
             customer_name=cust_name,
             customer_phone=c_phone,
@@ -173,7 +222,12 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
             provider_phone=p_phone,
             provider_email=p_email,
             service_title=srv_name,
+            company_name=(co_company_name or co_name) or None,
+            payment_id=str(pay_id) if pay_id is not None else None,
         )
+        domain.provider_user_id = p_user_id
+        domain.customer_user_id = c_user_id
+        return domain
 
     async def update_status(
         self,
@@ -208,8 +262,88 @@ class BookingAdminRepository(BaseRepository[BookedService, BookingDetailDomain])
         res = await self.session.execute(stmt)
         return res.scalar_one_or_none()
 
+    async def update_fields(
+        self,
+        booking_id: UUID,
+        values: dict[str, Any],
+    ) -> BookedService | None:
+        stmt = (
+            update(self.model)
+            .where(self.model.id == booking_id)
+            .values(**values)
+            .returning(self.model)
+        )
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    @staticmethod
+    def _document_to_domain(entity: BookedServiceDocument) -> BookingDocumentDomain:
+        return BookingDocumentDomain(
+            id=entity.id,
+            booking_id=entity.booking_id,
+            doc_type=entity.doc_type,
+            storage_url=entity.storage_url,
+            file_name=entity.file_name,
+            uploaded_at=entity.uploaded_at,
+        )
+
+    async def list_documents(self, booking_id: UUID) -> list[BookingDocumentDomain]:
+        stmt = (
+            select(BookedServiceDocument)
+            .where(BookedServiceDocument.booking_id == booking_id)
+            .order_by(BookedServiceDocument.uploaded_at.asc())
+        )
+        res = await self.session.execute(stmt)
+        return [self._document_to_domain(e) for e in res.scalars().all()]
+
+    async def upsert_document(
+        self,
+        booking_id: UUID,
+        doc_type: str,
+        storage_url: str,
+        file_name: str | None,
+    ) -> BookingDocumentDomain:
+        now = datetime.now(timezone.utc)
+        existing = (
+            await self.session.execute(
+                select(BookedServiceDocument).where(
+                    BookedServiceDocument.booking_id == booking_id,
+                    BookedServiceDocument.doc_type == doc_type,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.storage_url = storage_url
+            existing.file_name = file_name
+            existing.uploaded_at = now
+            await self.session.flush()
+            return self._document_to_domain(existing)
+        entity = BookedServiceDocument(
+            id=uuid4(),
+            booking_id=booking_id,
+            doc_type=doc_type,
+            storage_url=storage_url,
+            file_name=file_name,
+            uploaded_at=now,
+        )
+        self.session.add(entity)
+        await self.session.flush()
+        return self._document_to_domain(entity)
+
+    async def delete_document(self, booking_id: UUID, doc_id: UUID) -> bool:
+        res = await self.session.execute(
+            delete(BookedServiceDocument).where(
+                BookedServiceDocument.id == doc_id,
+                BookedServiceDocument.booking_id == booking_id,
+            )
+        )
+        return bool(res.rowcount and res.rowcount > 0)
+
     async def delete_booking_cascade(self, booking_id: UUID) -> bool:
-        # Cascade delete from Notification, Payment, BookedService
+        # Cascade delete from Notification, Payment, BookedServiceDocument, BookedService
+        await self.session.execute(
+            delete(BookedServiceDocument).where(BookedServiceDocument.booking_id == booking_id)
+        )
         await self.session.execute(
             delete(Notification).where(Notification.booking_id == booking_id)
         )

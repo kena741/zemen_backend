@@ -34,6 +34,7 @@ class DocumentDeliveryRepository(BaseRepository[DocumentDelivery, DocumentDelive
             status=entity.status,
             note=entity.note,
             signed_document_url=entity.signed_document_url,
+            rejection_reason=entity.rejection_reason,
             acknowledged_at=entity.acknowledged_at,
             responded_at=entity.responded_at,
             document_title=document_title,
@@ -171,5 +172,32 @@ class DocumentDeliveryRepository(BaseRepository[DocumentDelivery, DocumentDelive
         if entity.acknowledged_at is None:
             entity.acknowledged_at = now
         entity.status = "signed_uploaded"
+        entity.rejection_reason = None
+        await self.session.flush()
+        return await self._enrich(entity)
+
+    async def review_signed(
+        self,
+        delivery_id: UUID,
+        recipient_type: str,
+        recipient_id: UUID,
+        *,
+        approved: bool,
+        rejection_reason: str | None = None,
+    ) -> DocumentDeliveryDomain | None:
+        stmt = select(self.model).where(
+            self.model.id == delivery_id,
+            self.model.recipient_type == recipient_type,
+            self.model.recipient_id == recipient_id,
+        )
+        entity = (await self.session.execute(stmt)).scalar_one_or_none()
+        if entity is None:
+            return None
+        if approved:
+            entity.status = "approved"
+            entity.rejection_reason = None
+        else:
+            entity.status = "rejected"
+            entity.rejection_reason = rejection_reason
         await self.session.flush()
         return await self._enrich(entity)

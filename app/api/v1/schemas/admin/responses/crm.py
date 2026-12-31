@@ -29,6 +29,10 @@ class JobRequestListResponse(BaseModel):
     data: list[JobRequestResponseItem]
 
 
+class JobRequestSingleResponse(BaseModel):
+    data: JobRequestResponseItem
+
+
 class DeleteJobRequestResponse(BaseModel):
     ok: bool = True
     deleted: int = 1

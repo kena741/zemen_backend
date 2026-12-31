@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas.admin.requests.crm import (
+    CreateJobRequestPayload,
     DeleteJobRequestPayload,
     UpdateJobRequestPayload,
 )
@@ -15,6 +16,7 @@ from app.api.v1.schemas.admin.responses.crm import (
     DeleteJobRequestResponse,
     JobRequestListResponse,
     JobRequestResponseItem,
+    JobRequestSingleResponse,
 )
 from app.core.security.admin_deps import AdminContext, require_admin_permission
 from app.core.services.admin.audit_service import AdminAuditService
@@ -56,6 +58,32 @@ async def list_job_requests(_: CanReadCustomers, db: Db) -> JobRequestListRespon
     service = _get_crm_service(db)
     items = await service.list_job_requests()
     return JobRequestListResponse(data=[JobRequestResponseItem.model_validate(i) for i in items])
+
+
+@router.post(
+    "/job-requests",
+    response_model=JobRequestSingleResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="admin_crm_create_job_request",
+    summary="Create a customer job request from admin",
+)
+async def create_job_request(
+    body: CreateJobRequestPayload,
+    ctx: CanWriteCustomers,
+    db: Db,
+) -> JobRequestSingleResponse:
+    service = _get_crm_service(db)
+    created = await service.create_job_request(
+        customer_id=body.customer_id,
+        title=body.title,
+        description=body.description,
+        price=body.price,
+        category_id=body.category_id,
+        sub_category_id=body.sub_category_id,
+        open_for_bidding=body.open_for_bidding,
+        ctx=ctx,
+    )
+    return JobRequestSingleResponse(data=JobRequestResponseItem.model_validate(created))
 
 
 @router.get(

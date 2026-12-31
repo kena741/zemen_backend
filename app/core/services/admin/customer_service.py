@@ -363,6 +363,7 @@ class CustomerAdminService:
                 booking_date=e.booking_date,
                 customer_id=e.customer_id,
                 customer_name=customer.full_name,
+                hire_stage=e.hire_stage,
                 note=e.description,
                 follow_up=e.admin_note,
             )
@@ -701,6 +702,134 @@ class CustomerAdminService:
             ctx=ctx,
         )
         return delivery, push_res
+
+    async def _get_signed_delivery(
+        self, customer_id: UUID, delivery_id: UUID
+    ) -> DocumentDeliveryDomain:
+        delivery = await self.delivery_repo.get_for_recipient(
+            delivery_id, "customer", customer_id
+        )
+        if not delivery:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document delivery not found",
+            )
+        if delivery.delivery_type != "signature_required" or not delivery.signed_document_url:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No signed copy has been submitted for this delivery",
+            )
+        return delivery
+
+    async def approve_document_delivery(
+        self,
+        customer_id: UUID,
+        delivery_id: UUID,
+        ctx: AdminContext | None = None,
+    ) -> tuple[DocumentDeliveryDomain, dict[str, Any]]:
+        customer, _ = await self.get_customer(customer_id)
+        existing = await self._get_signed_delivery(customer_id, delivery_id)
+        if existing.status not in ("signed_uploaded", "rejected", "approved"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only submitted signed copies can be approved",
+            )
+
+        updated = await self.delivery_repo.review_signed(
+            delivery_id, "customer", customer_id, approved=True
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document delivery not found",
+            )
+
+        push_res: dict[str, Any] = {"sent": False}
+        if customer.fcm_token:
+            title = "Signed Document Approved"
+            body = f"Your signed copy of '{updated.document_title or 'document'}' was approved."
+            push_res = await self.fcm_service.send_to_token(
+                token=customer.fcm_token,
+                title=title,
+                body=body,
+                data={
+                    "route": "/documents",
+                    "delivery_id": str(updated.id),
+                    "event": "document_delivery_approved",
+                },
+            )
+
+        await self.audit_service.log_action(
+            action="approve",
+            resource_type="document_delivery",
+            resource_id=str(delivery_id),
+            summary=f"Approved signed document '{updated.document_title}' for customer {customer.full_name}",
+            ctx=ctx,
+        )
+        return updated, push_res
+
+    async def reject_document_delivery(
+        self,
+        customer_id: UUID,
+        delivery_id: UUID,
+        rejection_reason: str,
+        ctx: AdminContext | None = None,
+    ) -> tuple[DocumentDeliveryDomain, dict[str, Any]]:
+        reason = rejection_reason.strip()
+        if not reason:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Rejection reason is required",
+            )
+        customer, _ = await self.get_customer(customer_id)
+        existing = await self._get_signed_delivery(customer_id, delivery_id)
+        if existing.status not in ("signed_uploaded", "approved", "rejected"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only submitted signed copies can be rejected",
+            )
+
+        updated = await self.delivery_repo.review_signed(
+            delivery_id,
+            "customer",
+            customer_id,
+            approved=False,
+            rejection_reason=reason,
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document delivery not found",
+            )
+
+        push_res: dict[str, Any] = {"sent": False}
+        if customer.fcm_token:
+            title = "Signed Document Rejected"
+            body = (
+                f"Your signed copy of '{updated.document_title or 'document'}' was rejected: "
+                f"{reason}"
+            )
+            push_res = await self.fcm_service.send_to_token(
+                token=customer.fcm_token,
+                title=title,
+                body=body,
+                data={
+                    "route": "/documents",
+                    "delivery_id": str(updated.id),
+                    "event": "document_delivery_rejected",
+                    "reason": reason,
+                },
+            )
+
+        await self.audit_service.log_action(
+            action="reject",
+            resource_type="document_delivery",
+            resource_id=str(delivery_id),
+            summary=f"Rejected signed document '{updated.document_title}' for customer {customer.full_name}. Reason: {reason}",
+            metadata={"rejection_reason": reason},
+            ctx=ctx,
+        )
+        return updated, push_res
 
     # Document Submission Requests
     async def list_document_requests(self, customer_id: UUID) -> list[CustomerDocumentRequestDomain]:

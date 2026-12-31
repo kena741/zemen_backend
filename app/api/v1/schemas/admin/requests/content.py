@@ -83,11 +83,24 @@ class RenameTrackerSheetRequest(BaseModel):
 class AddTrackerColumnRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
+    sheet_id: UUID | None = Field(default=None, alias="sheetId")
     key: str
     label: str
-    column_type: Literal["text", "yes-no", "boolean", "date"] = Field(
+    column_type: Literal["text", "yes-no", "boolean", "date", "dropdown"] = Field(
         default="text", alias="columnType"
     )
+    options: list[str] | None = None
+
+
+class UpdateTrackerColumnRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    label: str | None = None
+    column_type: Literal["text", "yes-no", "boolean", "date", "dropdown"] | None = Field(
+        default=None, alias="columnType"
+    )
+    width_px: int | None = Field(default=None, alias="widthPx")
+    options: list[str] | None = None
 
 
 class AddTrackerRowRequest(BaseModel):

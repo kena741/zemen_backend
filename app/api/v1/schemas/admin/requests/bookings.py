@@ -58,6 +58,13 @@ class BookingPatchRequest(BaseModel):
     provider_id: UUID | None = Field(default=None, alias="providerId")
     customer_id: UUID | None = Field(default=None, alias="customerId")
     clearance_meta: ClearanceMetaInput | None = Field(default=None, alias="clearanceMeta")
+    admin_commission: float | None = Field(default=None, alias="adminCommission", ge=0)
+    hire_stage: Literal["upcoming", "testing", "hired", "cancelled"] | None = Field(
+        default=None, alias="hireStage"
+    )
+    testing_started_at: datetime | None = Field(default=None, alias="testingStartedAt")
+    testing_ends_at: datetime | None = Field(default=None, alias="testingEndsAt")
+    admin_note: str | None = Field(default=None, alias="adminNote")
 
 
 class BookingDocumentCreateRequest(BaseModel):

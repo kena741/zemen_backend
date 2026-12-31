@@ -189,7 +189,7 @@ def _document_out(doc: BookingDocumentDomain) -> BookingDocumentResponse:
     "/bookings/{booking_id}",
     response_model=BookingSingleResponse,
     operation_id="admin_bookings_patch",
-    summary="Update booking provider, customer, or recurring clearance metadata",
+    summary="Update booking provider, customer, clearance, hire stage, or admin note",
 )
 async def patch_booking(
     booking_id: UUID,
@@ -203,6 +203,11 @@ async def patch_booking(
         provider_id=body.provider_id,
         customer_id=body.customer_id,
         clearance_meta=body.clearance_meta.model_dump(by_alias=True) if body.clearance_meta else None,
+        admin_commission=body.admin_commission,
+        hire_stage=body.hire_stage,
+        testing_started_at=body.testing_started_at,
+        testing_ends_at=body.testing_ends_at,
+        admin_note=body.admin_note,
         ctx=ctx,
     )
     return BookingSingleResponse(data=BookingDetailResponseItem.model_validate(updated))

@@ -178,6 +178,10 @@
       "null": false,
       "udt": "timestamptz"
     },
+    "clearance_meta": {
+      "null": true,
+      "udt": "jsonb"
+    },
     "coupon": {
       "null": true,
       "udt": "text"
@@ -226,6 +230,14 @@
       "null": true,
       "udt": "uuid"
     },
+    "hire_cancelled_from": {
+      "null": true,
+      "udt": "text"
+    },
+    "hire_stage": {
+      "null": true,
+      "udt": "text"
+    },
     "hold_time": {
       "null": true,
       "udt": "_jsonb"
@@ -236,6 +248,10 @@
     },
     "is_archived": {
       "null": false,
+      "udt": "bool"
+    },
+    "needs_discussion": {
+      "null": true,
       "udt": "bool"
     },
     "next_cycle_due": {
@@ -333,6 +349,14 @@
     "tax_list": {
       "null": false,
       "udt": "jsonb"
+    },
+    "testing_ends_at": {
+      "null": true,
+      "udt": "timestamptz"
+    },
+    "testing_started_at": {
+      "null": true,
+      "udt": "timestamptz"
     },
     "total_amount": {
       "null": true,

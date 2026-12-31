@@ -91,10 +91,10 @@ async def apply_ledger(
         if again is not None:
             return again, False
         current = parse_money(customer.wallet_amount)
-        customer.wallet_amount = current + delta
+        customer.wallet_amount = (current + delta).quantize(Decimal("0.01"))
         row = WalletTransaction(
             id=uuid4(),
-            amount=format_provider_wallet(amount),
+            amount=amount.quantize(Decimal("0.01")),
             created_date=now,
             is_credit=is_credit,
             note=note,
@@ -116,10 +116,10 @@ async def apply_ledger(
         if again is not None:
             return again, False
         current = parse_money(provider.wallet_amount)
-        provider.wallet_amount = format_provider_wallet(current + delta)
+        provider.wallet_amount = (current + delta).quantize(Decimal("0.01"))
         row = WalletTransaction(
             id=uuid4(),
-            amount=format_provider_wallet(amount),
+            amount=amount.quantize(Decimal("0.01")),
             created_date=now,
             is_credit=is_credit,
             note=note,

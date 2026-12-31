@@ -2,27 +2,69 @@ options:
   logging: CLOUD_LOGGING_ONLY
 
 steps:
-  # 1. Install dependencies for automated testing
+  # 1. Start ephemeral PostgreSQL container on the cloudbuild Docker network
+  - id: start-test-db
+    name: gcr.io/cloud-builders/docker
+    args:
+      - run
+      - -d
+      - --name=postgres-db
+      - --network=cloudbuild
+      - -e
+      - POSTGRES_DB=zemen_test
+      - -e
+      - POSTGRES_USER=postgres
+      - -e
+      - POSTGRES_PASSWORD=postgres
+      - postgres:16-alpine
+
+  # 2. Wait until PostgreSQL is fully ready to accept connections
+  - id: wait-for-test-db
+    name: gcr.io/cloud-builders/docker
+    args:
+      - exec
+      - postgres-db
+      - sh
+      - -c
+      - |
+        until pg_isready -U postgres -d zemen_test; do
+          echo "Waiting for postgres to become ready..."
+          sleep 0.5
+        done
+        echo "PostgreSQL is ready!"
+    waitFor: ["start-test-db"]
+
+  # 3. Install dependencies for automated testing
   - id: install-test-dependencies
     name: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
     entrypoint: uv
     args: ["sync", "--frozen", "--group", "dev"]
+    waitFor: ["-"]
 
-  # 2. Run unit tests
+  # 4. Run automated test suite (unit + integration)
   - id: run-tests
     name: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
     entrypoint: uv
+    env:
+      - "DEVELOPMENT_DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres-db:5432/zemen_test"
+      - "TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres-db:5432/zemen_test"
     args: ["run", "pytest"]
-    waitFor: ["install-test-dependencies"]
+    waitFor: ["wait-for-test-db", "install-test-dependencies"]
 
-  # 3. Run application smoke check
+  # 5. Clean up ephemeral test database
+  - id: cleanup-test-db
+    name: gcr.io/cloud-builders/docker
+    args: ["rm", "-f", "postgres-db"]
+    waitFor: ["run-tests"]
+
+  # 6. Run application smoke check
   - id: run-self-check
     name: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
     entrypoint: uv
     args: ["run", "python", "scripts/self_check.py"]
     waitFor: ["install-test-dependencies"]
 
-  # 4. Build and push Docker image
+  # 7. Build and push Docker image
   - id: build-and-push-image
     name: gcr.io/cloud-builders/docker
     env:
@@ -40,9 +82,9 @@ steps:
           .
         docker push "${_IMAGE_URI}:${SHORT_SHA}"
         docker push "${_IMAGE_URI}:latest"
-    waitFor: ["run-tests", "run-self-check"]
+    waitFor: ["run-tests", "run-self-check", "cleanup-test-db"]
 
-  # 5. Deploy to Cloud Run (Production)
+  # 8. Deploy to Cloud Run (Production)
   - id: deploy-cloud-run
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
@@ -62,13 +104,24 @@ steps:
           --platform managed \
           --port 8080 \
           --quiet \
-          --set-env-vars "ENVIRONMENT=production,TELEGRAM_AUTO_REGISTER_WEBHOOK=true" \
+          --set-env-vars "ENVIRONMENT=production,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true,TELEBIRR_ENVIRONMENT=production,TELEBIRR_VERIFY_SSL=false" \
           --set-secrets=PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest \
-          --set-secrets=CHAPA_SECRET_KEY=CHAPA_SECRET_KEY:latest \
+          --set-secrets=PRODUCTION_CHAPA_SECRET_KEY=PRODUCTION_CHAPA_SECRET_KEY:latest \
+          --set-secrets=PRODUCTION_CHAPA_PUBLIC_KEY=PRODUCTION_CHAPA_PUBLIC_KEY:latest \
+          --set-secrets=PRODUCTION_CHAPA_WEBHOOK_SECRET=PRODUCTION_CHAPA_WEBHOOK_SECRET:latest \
           --set-secrets=CORS_ALLOWED_ORIGINS=CORS_ALLOWED_ORIGINS:latest \
           --set-secrets=PRODUCTION_TELEGRAM_BOT_TOKEN=PRODUCTION_TELEGRAM_BOT_TOKEN:latest \
           --set-secrets=PRODUCTION_TELEGRAM_WEBHOOK_SECRET=PRODUCTION_TELEGRAM_WEBHOOK_SECRET:latest \
-          --set-secrets=PRODUCTION_TELEGRAM_WEBHOOK_URL=PRODUCTION_TELEGRAM_WEBHOOK_URL:latest
+          --set-secrets=PRODUCTION_TELEGRAM_WEBHOOK_URL=PRODUCTION_TELEGRAM_WEBHOOK_URL:latest \
+          --set-secrets=AFRO_SMS_TOKEN=AFRO_SMS_TOKEN:latest \
+          --set-secrets=PAYMENT_CONFIRM_SECRET=PAYMENT_CONFIRM_SECRET:latest \
+          --set-secrets=API_PUBLIC_URL=API_PUBLIC_URL:latest \
+          --set-secrets=TELEBIRR_FABRIC_APP_ID=TELEBIRR_FABRIC_APP_ID:latest \
+          --set-secrets=TELEBIRR_MERCHANT_APP_ID=TELEBIRR_MERCHANT_APP_ID:latest \
+          --set-secrets=TELEBIRR_MERCHANT_CODE=TELEBIRR_MERCHANT_CODE:latest \
+          --set-secrets=TELEBIRR_APP_SECRET=TELEBIRR_APP_SECRET:latest \
+          --set-secrets=TELEBIRR_PRIVATE_KEY=TELEBIRR_PRIVATE_KEY:latest \
+          --set-secrets=FIREBASE_CREDENTIALS_JSON=FIREBASE_CREDENTIALS_JSON:latest
     waitFor: ["build-and-push-image"]
 
 substitutions:

@@ -66,6 +66,7 @@ def decode_token(token: str) -> dict[str, Any]:
             token,
             settings.JWT_SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
+            leeway=10,
             options={"require": ["exp", "sub"]},
         )
     except jwt.PyJWTError:

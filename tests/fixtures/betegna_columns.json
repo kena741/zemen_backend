@@ -158,47 +158,43 @@
     }
   },
   "booked_service": {
-    "adminCommission": {
+    "admin_commission": {
       "null": true,
       "udt": "numeric"
+    },
+    "admin_note": {
+      "null": true,
+      "udt": "text"
     },
     "archive_note": {
       "null": true,
       "udt": "text"
     },
-    "bookingAddress": {
+    "booking_address": {
       "null": true,
       "udt": "jsonb"
     },
-    "bookingDate": {
+    "booking_date": {
       "null": false,
       "udt": "timestamptz"
-    },
-    "countryCode": {
-      "null": true,
-      "udt": "text"
     },
     "coupon": {
       "null": true,
       "udt": "text"
     },
-    "createdAt": {
+    "created_at": {
       "null": false,
       "udt": "timestamptz"
     },
-    "currentPeriodEnd": {
+    "current_period_end": {
       "null": true,
       "udt": "timestamptz"
     },
-    "currentPeriodStart": {
+    "current_period_start": {
       "null": true,
       "udt": "timestamptz"
     },
     "customer_id": {
-      "null": true,
-      "udt": "uuid"
-    },
-    "customer_user_id": {
       "null": true,
       "udt": "uuid"
     },
@@ -210,35 +206,27 @@
       "null": true,
       "udt": "text"
     },
-    "email": {
-      "null": true,
-      "udt": "text"
-    },
-    "endTime": {
+    "end_time": {
       "null": true,
       "udt": "timestamptz"
     },
-    "extraChargeAmount": {
+    "extra_charge_amount": {
       "null": true,
       "udt": "text"
     },
-    "extraChargeGst": {
+    "extra_charge_gst": {
       "null": true,
       "udt": "bool"
     },
-    "extraChargeModel": {
+    "extra_charge_model": {
       "null": true,
       "udt": "jsonb"
-    },
-    "firstName": {
-      "null": false,
-      "udt": "text"
     },
     "handyman_id": {
       "null": true,
       "udt": "uuid"
     },
-    "holdTime": {
+    "hold_time": {
       "null": true,
       "udt": "_jsonb"
     },
@@ -250,15 +238,11 @@
       "null": false,
       "udt": "bool"
     },
-    "lastName": {
-      "null": false,
-      "udt": "text"
-    },
-    "nextCycleDue": {
+    "next_cycle_due": {
       "null": false,
       "udt": "bool"
     },
-    "nextCycleNotifiedAt": {
+    "next_cycle_notified_at": {
       "null": true,
       "udt": "timestamptz"
     },
@@ -266,35 +250,27 @@
       "null": true,
       "udt": "text"
     },
-    "paymentCompleted": {
+    "payment_completed": {
       "null": false,
       "udt": "bool"
-    },
-    "paymentType": {
-      "null": true,
-      "udt": "text"
-    },
-    "payment_id": {
-      "null": true,
-      "udt": "uuid"
     },
     "payment_status": {
       "null": false,
       "udt": "payment_status_enum"
     },
-    "phoneNumber": {
-      "null": false,
+    "payment_type": {
+      "null": true,
       "udt": "text"
     },
-    "postJob": {
+    "post_job": {
       "null": true,
       "udt": "bool"
     },
-    "postJobPayment": {
+    "post_job_payment": {
       "null": false,
       "udt": "bool"
     },
-    "prePaymentExtraChargePayment": {
+    "pre_payment_extra_charge_payment": {
       "null": false,
       "udt": "bool"
     },
@@ -302,17 +278,13 @@
       "null": true,
       "udt": "numeric"
     },
-    "providerMySelf": {
-      "null": false,
-      "udt": "bool"
-    },
     "provider_id": {
       "null": false,
       "udt": "uuid"
     },
-    "provider_user_id": {
-      "null": true,
-      "udt": "uuid"
+    "provider_myself": {
+      "null": false,
+      "udt": "bool"
     },
     "quantity": {
       "null": false,
@@ -322,21 +294,21 @@
       "null": true,
       "udt": "text"
     },
-    "serviceDetails": {
+    "service_details": {
       "null": true,
       "udt": "jsonb"
-    },
-    "serviceImage": {
-      "null": true,
-      "udt": "text"
-    },
-    "serviceName": {
-      "null": true,
-      "udt": "text"
     },
     "service_id": {
       "null": true,
       "udt": "uuid"
+    },
+    "service_image": {
+      "null": true,
+      "udt": "text"
+    },
+    "service_name": {
+      "null": true,
+      "udt": "text"
     },
     "service_proof": {
       "null": true,
@@ -346,7 +318,7 @@
       "null": true,
       "udt": "timestamptz"
     },
-    "startTime": {
+    "start_time": {
       "null": true,
       "udt": "timestamptz"
     },
@@ -354,21 +326,17 @@
       "null": true,
       "udt": "status"
     },
-    "subTotal": {
+    "sub_total": {
       "null": true,
       "udt": "numeric"
     },
-    "taxList": {
+    "tax_list": {
       "null": false,
       "udt": "jsonb"
     },
-    "totalAmount": {
+    "total_amount": {
       "null": true,
       "udt": "numeric"
-    },
-    "admin_note": {
-      "null": true,
-      "udt": "text"
     }
   },
   "category": {
@@ -393,92 +361,134 @@
       "udt": "text"
     }
   },
-  "chat": {
-    "chatID": {
-      "null": false,
-      "udt": "text"
+  "chat_conversations": {
+    "booking_id": {
+      "null": true,
+      "udt": "uuid"
     },
     "created_at": {
+      "null": false,
+      "udt": "timestamptz"
+    },
+    "id": {
+      "null": false,
+      "udt": "uuid"
+    },
+    "last_media_url": {
+      "null": true,
+      "udt": "text"
+    },
+    "last_message_at": {
       "null": true,
       "udt": "timestamptz"
     },
-    "mediaUrl": {
+    "last_message_id": {
+      "null": true,
+      "udt": "uuid"
+    },
+    "last_message_preview": {
       "null": true,
       "udt": "text"
     },
-    "message": {
+    "last_message_type": {
       "null": true,
       "udt": "text"
     },
-    "receiverId": {
+    "last_sender_id": {
+      "null": true,
+      "udt": "uuid"
+    },
+    "participant_one_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
-    "seen": {
-      "null": true,
-      "udt": "bool"
-    },
-    "senderId": {
+    "participant_two_id": {
       "null": false,
-      "udt": "text"
-    },
-    "timestamp": {
-      "null": true,
-      "udt": "timestamptz"
-    },
-    "type": {
-      "null": true,
-      "udt": "text"
+      "udt": "uuid"
     },
     "updated_at": {
-      "null": true,
+      "null": false,
       "udt": "timestamptz"
     }
   },
-  "chat_inbox": {
-    "archive": {
+  "chat_messages": {
+    "body": {
       "null": true,
-      "udt": "bool"
+      "udt": "text"
+    },
+    "client_message_id": {
+      "null": true,
+      "udt": "text"
+    },
+    "conversation_id": {
+      "null": false,
+      "udt": "uuid"
     },
     "created_at": {
+      "null": false,
+      "udt": "timestamptz"
+    },
+    "deleted_at": {
       "null": true,
       "udt": "timestamptz"
     },
     "id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
-    "lastMessage": {
+    "media_url": {
       "null": true,
       "udt": "text"
     },
-    "mediaUrl": {
-      "null": true,
-      "udt": "text"
-    },
-    "receiverId": {
+    "message_type": {
       "null": false,
       "udt": "text"
     },
-    "seen": {
-      "null": true,
-      "udt": "bool"
-    },
-    "senderId": {
-      "null": false,
-      "udt": "text"
-    },
-    "timestamp": {
+    "read_at": {
       "null": true,
       "udt": "timestamptz"
     },
-    "type": {
-      "null": true,
-      "udt": "text"
+    "sender_id": {
+      "null": false,
+      "udt": "uuid"
     },
     "updated_at": {
+      "null": false,
+      "udt": "timestamptz"
+    }
+  },
+  "chat_participants": {
+    "cleared_at": {
       "null": true,
       "udt": "timestamptz"
+    },
+    "conversation_id": {
+      "null": false,
+      "udt": "uuid"
+    },
+    "created_at": {
+      "null": false,
+      "udt": "timestamptz"
+    },
+    "is_archived": {
+      "null": false,
+      "udt": "bool"
+    },
+    "last_read_at": {
+      "null": true,
+      "udt": "timestamptz"
+    },
+    "unread_count": {
+      "null": false,
+      "udt": "int4"
+    },
+    "updated_at": {
+      "null": false,
+      "udt": "timestamptz"
+    },
+    "user_id": {
+      "null": false,
+      "udt": "uuid"
     }
   },
   "companies": {
@@ -609,6 +619,10 @@
     "title": {
       "null": true,
       "udt": "text"
+    },
+    "updated_at": {
+      "null": false,
+      "udt": "timestamptz"
     }
   },
   "currencies": {
@@ -1098,21 +1112,25 @@
       "null": true,
       "udt": "text"
     },
+    "body": {
+      "null": true,
+      "udt": "text"
+    },
     "booking_id": {
       "null": true,
       "udt": "uuid"
     },
     "created_at": {
-      "null": true,
+      "null": false,
       "udt": "timestamptz"
     },
     "customer_id": {
       "null": true,
       "udt": "uuid"
     },
-    "description": {
+    "data": {
       "null": true,
-      "udt": "text"
+      "udt": "jsonb"
     },
     "handyman_id": {
       "null": true,
@@ -1147,8 +1165,12 @@
       "udt": "text"
     },
     "type": {
-      "null": true,
+      "null": false,
       "udt": "text"
+    },
+    "user_id": {
+      "null": true,
+      "udt": "uuid"
     }
   },
   "payments": {
@@ -1162,7 +1184,7 @@
     },
     "created_at": {
       "null": true,
-      "udt": "timestamp"
+      "udt": "timestamptz"
     },
     "currency": {
       "null": true,
@@ -1194,7 +1216,7 @@
     },
     "updated_at": {
       "null": true,
-      "udt": "timestamp"
+      "udt": "timestamptz"
     }
   },
   "provider": {
@@ -1352,7 +1374,7 @@
     },
     "walletAmount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     }
   },
   "provider_payment_methods": {
@@ -1457,7 +1479,7 @@
   },
   "service": {
     "active": {
-      "null": true,
+      "null": false,
       "udt": "bool"
     },
     "address": {
@@ -1480,15 +1502,11 @@
       "null": true,
       "udt": "int4"
     },
-    "categoryId": {
+    "category_id": {
       "null": false,
       "udt": "uuid"
     },
-    "categoryModel": {
-      "null": false,
-      "udt": "jsonb"
-    },
-    "createdAt": {
+    "created_at": {
       "null": false,
       "udt": "timestamptz"
     },
@@ -1498,7 +1516,7 @@
     },
     "discount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     },
     "duration": {
       "null": true,
@@ -1520,31 +1538,19 @@
       "null": false,
       "udt": "uuid"
     },
-    "isArchived": {
-      "null": true,
+    "is_archived": {
+      "null": false,
       "udt": "bool"
-    },
-    "likedUser": {
-      "null": true,
-      "udt": "_text"
-    },
-    "liked_users": {
-      "null": true,
-      "udt": "_uuid"
     },
     "location": {
       "null": true,
       "udt": "jsonb"
     },
-    "position": {
-      "null": true,
-      "udt": "jsonb"
-    },
-    "prePayment": {
+    "pre_payment": {
       "null": false,
       "udt": "bool"
     },
-    "prePaymentPercent": {
+    "pre_payment_percent": {
       "null": true,
       "udt": "numeric"
     },
@@ -1560,23 +1566,23 @@
       "null": false,
       "udt": "uuid"
     },
-    "reviewCount": {
-      "null": true,
+    "review_count": {
+      "null": false,
       "udt": "int4"
     },
-    "reviewSum": {
-      "null": true,
+    "review_sum": {
+      "null": false,
       "udt": "numeric"
     },
-    "serviceImage": {
+    "service_image": {
       "null": false,
-      "udt": "_text"
+      "udt": "jsonb"
     },
-    "serviceLocationMode": {
+    "service_location_mode": {
       "null": false,
       "udt": "text"
     },
-    "serviceName": {
+    "service_name": {
       "null": false,
       "udt": "text"
     },
@@ -1588,13 +1594,9 @@
       "null": false,
       "udt": "bool"
     },
-    "subCategoryId": {
+    "sub_category_id": {
       "null": false,
       "udt": "uuid"
-    },
-    "subCategoryModel": {
-      "null": false,
-      "udt": "jsonb"
     },
     "type": {
       "null": false,
@@ -1603,6 +1605,20 @@
     "video": {
       "null": true,
       "udt": "text"
+    }
+  },
+  "service_likes": {
+    "created_at": {
+      "null": false,
+      "udt": "timestamptz"
+    },
+    "service_id": {
+      "null": false,
+      "udt": "uuid"
+    },
+    "user_id": {
+      "null": false,
+      "udt": "uuid"
     }
   },
   "service_offer": {
@@ -1616,7 +1632,7 @@
     },
     "booking_id": {
       "null": true,
-      "udt": "text"
+      "udt": "uuid"
     },
     "created_at": {
       "null": false,
@@ -1624,7 +1640,7 @@
     },
     "customer_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "expires_at": {
       "null": true,
@@ -1644,7 +1660,7 @@
     },
     "provider_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "service_description": {
       "null": true,
@@ -1652,7 +1668,7 @@
     },
     "service_id": {
       "null": false,
-      "udt": "text"
+      "udt": "uuid"
     },
     "status": {
       "null": false,
@@ -1740,7 +1756,7 @@
   "wallet_transaction": {
     "amount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     },
     "createdDate": {
       "null": true,
@@ -1794,7 +1810,7 @@
     },
     "amount": {
       "null": true,
-      "udt": "text"
+      "udt": "numeric"
     },
     "bankName": {
       "null": true,

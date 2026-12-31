@@ -237,7 +237,7 @@ async def _enrich_bookings(db: AsyncSession, rows: list[BookedService]) -> list[
                 "row": b,
                 "provider_name": _person(p.first_name, p.last_name, p.user_name) if p else None,
                 "customer_name": (
-                    _person(c.first_name, c.last_name, c.user_name) if c else _person(b.first_name, b.last_name)
+                    _person(c.first_name, c.last_name, c.user_name) if c else "Customer"
                 ),
             }
         )

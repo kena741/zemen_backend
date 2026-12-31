@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 @dataclass
 class AppSettingDomain:
     id: str
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] | list[Any] = field(default_factory=dict)
     updated_at: datetime | None = None
 
 
@@ -49,6 +49,7 @@ class CouponDomain:
     is_fix: bool = True
     expired_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass

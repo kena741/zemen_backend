@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -79,7 +81,7 @@ class EnrichedWalletTransactionResponseItem(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
-    amount: str | None = None
+    amount: Decimal | None = None
     is_credit: bool | None = Field(default=None, serialization_alias="isCredit")
     note: str | None = None
     payment_type: str | None = Field(default=None, serialization_alias="paymentType")

@@ -167,3 +167,68 @@ class WithdrawalRepository(BaseRepository[WithdrawalHistory, WithdrawalDomain]):
         res = await self.session.execute(stmt)
         return int(res.scalar_one() or 0)
 
+    async def create_withdrawal(
+        self,
+        provider_id: UUID,
+        amount: float,
+        payment_method_id: str | None = None,
+        note: str | None = None,
+        bank_name: str | None = None,
+        account_number: str | None = None,
+        holder_name: str | None = None,
+        swift_code: str | None = None,
+        *,
+        auto_commit: bool = True,
+    ) -> WithdrawalDomain:
+        from uuid import uuid4
+        now = datetime.now(timezone.utc)
+        entity = WithdrawalHistory(
+            id=uuid4(),
+            provider_id=provider_id,
+            amount=Decimal(str(amount)).quantize(Decimal("0.01")),
+            payment_status="pending",
+            note=note,
+            payment_method_id=payment_method_id,
+            bank_name=bank_name,
+            account_number=account_number,
+            holder_name=holder_name,
+            swift_code=swift_code,
+            created_date=now,
+        )
+        self.session.add(entity)
+        if auto_commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
+        await self.session.refresh(entity)
+        return self.to_domain(entity)
+
+    async def sum_held_for_provider(self, provider_id: UUID) -> Decimal:
+        """Sum pending/approved withdrawal amounts reserved against a provider's balance."""
+        stmt = select(func.coalesce(func.sum(self.model.amount), 0)).where(
+            self.model.provider_id == provider_id,
+            func.lower(self.model.payment_status).in_(["pending", "approved"]),
+        )
+        res = await self.session.execute(stmt)
+        raw = res.scalar_one_or_none() or 0
+        return Decimal(str(raw)).quantize(Decimal("0.01"))
+
+    async def get_owned_entity(
+        self, withdrawal_id: UUID, *, provider_id: UUID
+    ) -> WithdrawalHistory | None:
+        """Fetch a withdrawal entity owned by the provider."""
+        stmt = select(self.model).where(
+            self.model.id == withdrawal_id,
+            self.model.provider_id == provider_id,
+        )
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
+
+    async def mark_cancelled(self, entity: WithdrawalHistory) -> WithdrawalHistory:
+        """Persist cancelled status on a withdrawal entity within the active transaction."""
+        entity.payment_status = "cancelled"
+        await self.session.flush()
+        await self.session.refresh(entity)
+        return entity
+
+

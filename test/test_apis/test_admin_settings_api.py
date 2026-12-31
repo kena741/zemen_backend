@@ -63,6 +63,32 @@ def test_get_settings_api(api_client, super_admin_context):
         assert len(data["languageSettings"]) == 1
 
 
+def test_get_settings_filtered_public_api(api_client):
+    mock_settings = {
+        "payment_settings": {
+            "chapa": {"enable": True, "isActive": True, "publicKey": "CHAPUBK"},
+            "telebirr": {"enable": False},
+        },
+        "commission_tiers": {"currency": "ETB", "bands": []},
+    }
+
+    with patch("app.api.v1.routers.admin.settings._get_settings_service") as mock_svc_getter:
+        mock_svc = mock_svc_getter.return_value
+        mock_svc.get_settings = AsyncMock(return_value=mock_settings)
+
+        db = ApiTestDbSession()
+        # No admin_context required — mobile/non-admin callers can read settings
+        client = api_client(db_session=db)
+        res = client.get("/api/v1/admin/settings?id=payment&ids=commission_tiers")
+
+        assert res.status_code == 200
+        mock_svc.get_settings.assert_awaited_once_with(ids=["payment", "commission_tiers"])
+        data = res.json()
+        assert set(data.keys()) == {"paymentSettings", "commissionTiers"}
+        assert data["paymentSettings"]["chapa"]["enable"] is True
+        assert data["commissionTiers"]["currency"] == "ETB"
+
+
 def test_update_settings_api(api_client, super_admin_context):
     with patch("app.api.v1.routers.admin.settings._get_settings_service") as mock_svc_getter:
         mock_svc = mock_svc_getter.return_value
@@ -73,11 +99,18 @@ def test_update_settings_api(api_client, super_admin_context):
         payload = {
             "paymentSettings": {"chapa_active": True},
             "contactUs": {"email": "hello@zemen.com"},
+            "policySettings": {"privacyPolicy": "<p>Policy</p>"},
+            "adminCommission": {"value": "10"},
         }
         res = client.post("/api/v1/admin/settings", json=payload)
 
         assert res.status_code == 200
         assert "data" in res.json()
+        mock_svc.update_settings.assert_awaited_once()
+        passed_payload = mock_svc.update_settings.await_args.kwargs["payload"]
+        assert passed_payload["policySettings"] == {"privacyPolicy": "<p>Policy</p>"}
+        assert passed_payload["contactUs"] == {"email": "hello@zemen.com"}
+        assert passed_payload["adminCommission"] == {"value": "10"}
 
 
 def test_bulk_mutate_languages_api(api_client, super_admin_context):

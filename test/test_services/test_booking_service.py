@@ -336,3 +336,41 @@ async def test_update_note_success(booking_service, mock_context):
 
     result = await service.update_note(booking_id, "Urgent customer call handled", ctx=mock_context)
     assert result.admin_note == "Urgent customer call handled"
+
+
+@pytest.mark.asyncio
+async def test_initiate_payment_without_chapa_callback_url(booking_service, mock_context, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from app.config import settings
+
+    service, bkg_repo, _, _, _, _, _ = booking_service
+    booking_id = uuid4()
+    bkg_repo.get_by_id_enriched = AsyncMock(
+        return_value=BookingDetailDomain(
+            id=booking_id,
+            provider_id=uuid4(),
+            customer_id=uuid4(),
+            service_id=uuid4(),
+            service_name="Cleaning",
+            customer_name="Customer Name",
+            customer_email="cust@example.com",
+            provider_name="Provider",
+            price=200.0,
+            total_amount=200.0,
+            quantity=1,
+            booking_date=datetime.now(timezone.utc),
+            payment_completed=False,
+            status="pending",
+            is_archived=False,
+        )
+    )
+    monkeypatch.setattr(settings, "CHAPA_CALLBACK_URL", None)
+    init_mock = AsyncMock(
+        return_value=SimpleNamespace(checkout_url="https://checkout.chapa.co/checkout/web/adm123")
+    )
+    with patch("app.core.services.admin.booking_service.chapa_client.initialize_transaction", init_mock):
+        res = await service.initiate_payment(booking_id, ctx=mock_context)
+
+    assert res["checkout_url"] == "https://checkout.chapa.co/checkout/web/adm123"
+    assert init_mock.await_args.kwargs["callback_url"] is None

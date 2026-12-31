@@ -15,6 +15,12 @@ class AdminLoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class AdminRefreshTokenRequest(BaseModel):
+    """Payload for refreshing an admin JWT session."""
+
+    refresh_token: str = Field(min_length=1)
+
+
 class CreateRoleRequest(BaseModel):
     """Payload for creating a custom admin role."""
 

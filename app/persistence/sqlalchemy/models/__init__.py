@@ -1,19 +1,30 @@
 from app.persistence.sqlalchemy.models.admin import (
     Admin,
     AdminActivityLog,
-    AdminDocument,
     AdminRole,
+)
+from app.persistence.sqlalchemy.models.document import (
+    AdminDocument,
+    CustomerDocumentRequest,
+    CustomerVerifyDocument,
     Document,
     DocumentDelivery,
+    ProviderDocumentRequest,
     SubCategoryDocument,
     VerifyDocument,
 )
-from app.persistence.sqlalchemy.models.booking import BookedService, JobRequest, ServiceOffer
+from app.persistence.sqlalchemy.models.booking import (
+    BookedService,
+    BookedServiceDocument,
+    JobRequest,
+    ServiceOffer,
+)
 from app.persistence.sqlalchemy.models.catalog import (
     Category,
     CustomerServiceDetail,
     CustomersService,
     Service,
+    ServiceLike,
     SubCategory,
 )
 from app.persistence.sqlalchemy.models.config import (
@@ -52,12 +63,12 @@ from app.persistence.sqlalchemy.models.provider_ops import (
     ProviderCustomer,
 )
 from app.persistence.sqlalchemy.models.social import (
-    ChatInbox,
+    ChatConversation,
     ChatMessage,
+    ChatParticipant,
     ContactMessage,
     Feedback,
     Notification,
-    Notifications,
     ReviewCustomer,
 )
 from app.persistence.sqlalchemy.models.telegram import (
@@ -82,16 +93,20 @@ __all__ = [
     "BlogLike",
     "BlogPost",
     "BookedService",
+    "BookedServiceDocument",
     "Category",
-    "ChatInbox",
+    "ChatConversation",
     "ChatMessage",
+    "ChatParticipant",
     "Company",
     "ContactMessage",
     "CountryTax",
     "Coupon",
     "Currency",
     "Customer",
+    "CustomerDocumentRequest",
     "CustomerServiceDetail",
+    "CustomerVerifyDocument",
     "CustomersService",
     "Document",
     "DocumentDelivery",
@@ -104,7 +119,6 @@ __all__ = [
     "MarketingTrackerSheet",
     "MobileAppConfig",
     "Notification",
-    "Notifications",
     "Opportunity",
     "OpportunityStageHistory",
     "PageView",
@@ -114,9 +128,11 @@ __all__ = [
     "ProviderAvailabilityWeekly",
     "ProviderBlockedDate",
     "ProviderCustomer",
+    "ProviderDocumentRequest",
     "ProviderPaymentMethod",
     "ReviewCustomer",
     "Service",
+    "ServiceLike",
     "ServiceOffer",
     "ServiceTierPayment",
     "SubCategory",

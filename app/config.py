@@ -81,10 +81,66 @@ class Settings(BaseSettings):
     SUPABASE_JWT_USE_JWKS: bool = False
     SUPABASE_SERVICE_ROLE_KEY: str = ""
 
-    # Plan 4: money writes stay off until ledger parity + Edge cutover.
-    PAYMENTS_WRITES_ENABLED: bool = False
+    # Primary money writer: backend handles payouts, refunds, withdrawals, and plan purchases.
+    PAYMENTS_WRITES_ENABLED: bool = True
+
+    # Chapa Gateway - Environment-specific secrets
+    DEVELOPMENT_CHAPA_SECRET_KEY: str | None = None
+    DEVELOPMENT_CHAPA_PUBLIC_KEY: str | None = None
+    DEVELOPMENT_CHAPA_WEBHOOK_SECRET: str | None = None
+
+    STAGING_CHAPA_SECRET_KEY: str | None = None
+    STAGING_CHAPA_PUBLIC_KEY: str | None = None
+    STAGING_CHAPA_WEBHOOK_SECRET: str | None = None
+
+    PRODUCTION_CHAPA_SECRET_KEY: str | None = None
+    PRODUCTION_CHAPA_PUBLIC_KEY: str | None = None
+    PRODUCTION_CHAPA_WEBHOOK_SECRET: str | None = None
+
+    # Active Chapa configuration (resolved based on ENVIRONMENT)
     CHAPA_SECRET_KEY: str = ""
+    CHAPA_PUBLIC_KEY: str = ""
+    CHAPA_WEBHOOK_SECRET: str = ""
+    # Shared with Next.js; allows Telebirr-verified tier applies without Chapa.
+    PAYMENT_CONFIRM_SECRET: str = ""
+    # Public API base for Telebirr notify URL construction.
+    API_PUBLIC_URL: str = ""
+
+    # Telebirr H5 / SuperApp C2B (env wins over app_settings.payment.telebirr)
+    TELEBIRR_ENVIRONMENT: str = "production"
+    TELEBIRR_FABRIC_APP_ID: str = ""
+    TELEBIRR_MERCHANT_APP_ID: str = ""
+    TELEBIRR_MERCHANT_CODE: str = ""
+    TELEBIRR_APP_SECRET: str = ""
+    TELEBIRR_PRIVATE_KEY: str = ""
+    TELEBIRR_NOTIFY_URL: str = ""
+    # Ethio Telecom often uses a private CA; default false matches web.
+    TELEBIRR_VERIFY_SSL: bool = False
+    # Gateway hosts by Telebirr env (override via .env if Ethio changes endpoints)
+    TELEBIRR_BASE_URL_TEST: str = (
+        "https://developerportal.ethiotelebirr.et:38443/apiaccess/payment/gateway"
+    )
+    TELEBIRR_BASE_URL_PRODUCTION: str = (
+        "https://superapp.ethiomobilemoney.et:38443/apiaccess/payment/gateway"
+    )
+    TELEBIRR_WEB_BASE_URL_TEST: str = (
+        "https://developerportal.ethiotelebirr.et:38443/payment/web/paygate?"
+    )
+    TELEBIRR_WEB_BASE_URL_PRODUCTION: str = (
+        "https://superapp.ethiomobilemoney.et:38443/payment/web/paygate?"
+    )
+    # Optional direct overrides (if set, win over TELEBIRR_*_TEST / *_PRODUCTION)
+    TELEBIRR_BASE_URL: str = ""
+    TELEBIRR_WEB_BASE_URL: str = ""
+
+    CHAPA_INITIALIZE_URL: str = "https://api.chapa.co/v1/transaction/initialize"
     CHAPA_VERIFY_URL: str = "https://api.chapa.co/v1/transaction/verify"
+    CHAPA_TRANSFERS_URL: str = "https://api.chapa.co/v1/transfers"
+    CHAPA_BANKS_URL: str = "https://api.chapa.co/v1/banks"
+    CHAPA_BALANCES_URL: str = "https://api.chapa.global/v2/balances"
+    CHAPA_CALLBACK_URL: str | None = None
+    CHAPA_RETURN_URL: str | None = None
+    CHAPA_BANKS_CACHE_TTL_SECONDS: int = 3600
 
     # Custom Auth (JWT)
     JWT_SECRET_KEY: str = "insecure-change-me-in-production-jwt-secret-key-32chars"
@@ -96,7 +152,7 @@ class Settings(BaseSettings):
     GCS_PROJECT_ID: str | None = None
     GCS_CREDENTIALS_JSON: str | None = None
     GCS_CREDENTIALS_FILE: str | None = None
-    GCS_DEFAULT_BUCKET: str = "betegnabucket"
+    GCS_DEFAULT_BUCKET: str = "zemen_services"
     GCS_ADMIN_DOCS_BUCKET: str = "admin-documents"
     GCS_FEEDBACK_BUCKET: str = "feedback"
     GCS_PUBLIC_URL_BASE: str = "https://storage.googleapis.com"
@@ -104,6 +160,19 @@ class Settings(BaseSettings):
     # Firebase Cloud Messaging (FCM)
     FIREBASE_CREDENTIALS_JSON: str | None = None
     FIREBASE_CREDENTIALS_FILE: str | None = None
+
+    # AfroMessage SMS Gateway & Pluggable SMS
+    AFRO_SMS_TOKEN: str | None = None
+    AFRO_SMS_SENDER_NAME: str = "Zemen Serv"
+    AFRO_SMS_IDENTIFIER_ID: str | None = None
+    AFRO_SMS_BASE_URL: str = "https://api.afromessage.com/api"
+    SMS_PROVIDER: str = "afromessage"  # "afromessage" | "generic" | "mock"
+    SMS_GATEWAY_URL: str | None = None
+    SMS_API_KEY: str | None = None
+    SMS_SENDER_ID: str = "Zemen"
+    # ponytail: ops SMS off by default; set OPS_ALERT_SMS_ENABLED=1 to enable
+    OPS_ALERT_SMS_ENABLED: bool = False
+    OPS_ALERT_SMS_TO: str = "+251941024355"
 
     # Telegram Bot Webhook Integration - Environment-specific
     DEVELOPMENT_TELEGRAM_BOT_TOKEN: str | None = None
@@ -254,6 +323,50 @@ class Settings(BaseSettings):
             self.TELEGRAM_WEBHOOK_URL = (
                 self.PRODUCTION_TELEGRAM_WEBHOOK_URL
                 or self.TELEGRAM_WEBHOOK_URL
+            )
+        return self
+
+    @model_validator(mode="after")
+    def resolve_chapa_configuration(self) -> "Settings":
+        """Resolves active Chapa configuration based on ENVIRONMENT."""
+        if self.ENVIRONMENT == EnvironmentOptions.DEVELOPMENT:
+            self.CHAPA_SECRET_KEY = (
+                self.DEVELOPMENT_CHAPA_SECRET_KEY
+                or self.CHAPA_SECRET_KEY
+            )
+            self.CHAPA_PUBLIC_KEY = (
+                self.DEVELOPMENT_CHAPA_PUBLIC_KEY
+                or self.CHAPA_PUBLIC_KEY
+            )
+            self.CHAPA_WEBHOOK_SECRET = (
+                self.DEVELOPMENT_CHAPA_WEBHOOK_SECRET
+                or self.CHAPA_WEBHOOK_SECRET
+            )
+        elif self.ENVIRONMENT == EnvironmentOptions.STAGING:
+            self.CHAPA_SECRET_KEY = (
+                self.STAGING_CHAPA_SECRET_KEY
+                or self.CHAPA_SECRET_KEY
+            )
+            self.CHAPA_PUBLIC_KEY = (
+                self.STAGING_CHAPA_PUBLIC_KEY
+                or self.CHAPA_PUBLIC_KEY
+            )
+            self.CHAPA_WEBHOOK_SECRET = (
+                self.STAGING_CHAPA_WEBHOOK_SECRET
+                or self.CHAPA_WEBHOOK_SECRET
+            )
+        elif self.ENVIRONMENT == EnvironmentOptions.PRODUCTION:
+            self.CHAPA_SECRET_KEY = (
+                self.PRODUCTION_CHAPA_SECRET_KEY
+                or self.CHAPA_SECRET_KEY
+            )
+            self.CHAPA_PUBLIC_KEY = (
+                self.PRODUCTION_CHAPA_PUBLIC_KEY
+                or self.CHAPA_PUBLIC_KEY
+            )
+            self.CHAPA_WEBHOOK_SECRET = (
+                self.PRODUCTION_CHAPA_WEBHOOK_SECRET
+                or self.CHAPA_WEBHOOK_SECRET
             )
         return self
 

@@ -27,7 +27,7 @@ class ProviderDomain:
     location: dict[str, Any] | None = None
     slug: str | None = None
     user_type: str | None = None
-    wallet_amount: str | None = "0"
+    wallet_amount: Decimal | str | float | None = Decimal("0.00")
     active: bool = True
     fcm_token: str | None = None
     social_links: dict[str, Any] | list[Any] = field(default_factory=dict)
@@ -54,6 +54,36 @@ class ProviderDomain:
     def full_name(self) -> str:
         parts = [p for p in (self.first_name, self.last_name) if p]
         return " ".join(parts) if parts else (self.user_name or "Provider")
+
+
+@dataclass
+class HandymanDomain:
+    id: UUID
+    provider_id: UUID | None = None
+    user_id: UUID | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+    phone_number: str | None = None
+    user_name: str | None = None
+    profile_image: str | None = None
+    active: bool = True
+    is_active: bool = True
+    created_at: datetime | None = None
+    user_type: str | None = None
+    category: str | None = None
+    sub_category: str | None = None
+    category_id: UUID | None = None
+    sub_category_id: UUID | None = None
+    country_code: str | None = None
+    address: str | None = None
+    slug: str | None = None
+    fcm_token: str | None = None
+
+    @property
+    def full_name(self) -> str:
+        parts = [p for p in (self.first_name, self.last_name) if p]
+        return " ".join(parts) if parts else (self.user_name or "Handyman")
 
 
 @dataclass

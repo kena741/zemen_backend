@@ -1,9 +1,11 @@
-"""Internal domain models for Admin Authentication and RBAC."""
+"""Internal domain models for Authentication, RBAC, and Sessions."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 
@@ -33,3 +35,69 @@ class AdminUserDomain:
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass
+class UserCredentialsDomain:
+    """Domain representation of authenticated user credentials."""
+
+    id: UUID
+    role: str = "customer"
+    email: str | None = None
+    phone: str | None = None
+    hashed_password: str | None = None
+    is_active: bool = True
+    email_confirmed_at: datetime | None = None
+    phone_confirmed_at: datetime | None = None
+
+
+@dataclass
+class AuthSessionDomain:
+    """Domain representation of an active user session with linked profiles."""
+
+    user_id: UUID
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int = 3600
+    roles: list[str] = field(default_factory=list)
+    customer_id: UUID | None = None
+    provider_id: UUID | None = None
+    handyman_id: UUID | None = None
+    user: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class CustomerSignupDomain:
+    """Domain model carrying incoming customer registration command."""
+
+    email: str | None
+    password: str
+    first_name: str
+    last_name: str
+    phone: str
+    user_name: str | None = None
+    country_code: str | None = "+251"
+    address: dict[str, Any] | None = None
+    login_type: str = "app"
+    fcm_token: str | None = None
+    profile_pic: str | None = None
+    wallet_amount: Decimal = Decimal("0.0")
+
+
+@dataclass
+class ProviderSignupDomain:
+    """Domain model carrying incoming provider registration command."""
+
+    email: str | None
+    password: str
+    first_name: str
+    last_name: str
+    phone: str
+    user_name: str | None = None
+    country_code: str | None = "+251"
+    address: str | None = None
+    category_id: str | None = None
+    profession_id: str | None = None
+    fcm_token: str | None = None
+    profile_image: str | None = None

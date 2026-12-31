@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 
 from app.domain.audit import ActivityLogDomain
@@ -76,7 +77,7 @@ class ActivityLogRepository(BaseRepository[AdminActivityLog, ActivityLogDomain])
             admin_email=admin_email,
             admin_name=admin_name,
             admin_role=admin_role,
-            metadata_=metadata or {},
+            metadata_=jsonable_encoder(metadata or {}),
             env=env,
         )
         self.session.add(entity)

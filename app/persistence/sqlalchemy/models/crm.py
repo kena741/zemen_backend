@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, Text, Uuid
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.persistence.sqlalchemy.base import Base
@@ -17,9 +17,13 @@ class Opportunity(Base):
     __tablename__ = "opportunities"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    customer_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    customer_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customer.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     company_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    provider_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    provider_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("provider.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     amount: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     currency: Mapped[str | None] = mapped_column(Text, nullable=True)

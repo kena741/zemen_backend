@@ -35,6 +35,12 @@ async def test_app_settings_repo_lifecycle():
     assert len(all_settings) == 1
     assert all_settings[0].id == "settings"
 
+    by_ids = await repo.list_settings_by_ids(["settings"])
+    assert len(by_ids) == 1
+    assert by_ids[0].id == "settings"
+
+    assert await repo.list_settings_by_ids([]) == []
+
     by_id = await repo.get_setting_by_id("settings")
     assert by_id is not None
     assert by_id.id == "settings"
@@ -100,6 +106,9 @@ async def test_mobile_app_config_repo_lifecycle():
     updated = await repo.update_config("customer_app", {"maintenance_mode": True})
     assert updated is not None
 
+    upserted = await repo.update_config("zemen_web", {"update_needed": False})
+    assert upserted is not None
+
 
 @pytest.mark.asyncio
 async def test_coupon_repo_lifecycle():
@@ -132,6 +141,21 @@ async def test_coupon_repo_lifecycle():
 
     by_code = await repo.get_by_code("WELCOME2026")
     assert by_code is not None
+
+    created = await repo.create_coupon(
+        {
+            "title": "nmnm",
+            "code": "NMNNMMN",
+            "amount": Decimal("1"),
+            "min_amount": Decimal("23"),
+            "active": True,
+            "is_private": False,
+            "is_fix": False,
+            "expired_at": None,
+        }
+    )
+    assert created.code == "NMNNMMN"
+    assert isinstance(session.added_items[-1], Coupon)
 
     updated = await repo.update_coupon(1, {"active": False})
     assert updated is not None

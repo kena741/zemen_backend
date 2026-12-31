@@ -28,10 +28,17 @@ class SettingsUpdateRequest(BaseModel):
     payment_settings: dict[str, Any] | None = Field(default=None, alias="paymentSettings")
     contact_us: dict[str, Any] | None = Field(default=None, alias="contactUs")
     admin_commission: dict[str, Any] | None = Field(default=None, alias="adminCommission")
+    commission_tiers: dict[str, Any] | None = Field(default=None, alias="commissionTiers")
     status_options: list[dict[str, Any]] | None = Field(default=None, alias="statusOptions")
     constants: dict[str, Any] | None = Field(default=None, alias="constants")
     language_settings: list[LanguageSettingItem] | None = Field(default=None, alias="languageSettings")
     language_deleted_ids: list[UUID] | None = Field(default=None, alias="languageDeletedIds")
+
+
+class SettingSingleUpdateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    data: dict[str, Any] | list[dict[str, Any]]
 
 
 class LanguageBulkMutateRequest(BaseModel):

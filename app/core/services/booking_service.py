@@ -53,6 +53,4 @@ def actor_can_view_booking(
         return True
     if provider_id is not None and booking.provider_id == provider_id:
         return True
-    if booking.customer_user_id == user_id or booking.provider_user_id == user_id:
-        return True
     return False

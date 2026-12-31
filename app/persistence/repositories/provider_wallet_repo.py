@@ -19,7 +19,7 @@ class ProviderWalletRepository(BaseRepository[WalletTransaction, dict[str, Any]]
     def to_domain(self, entity: WalletTransaction) -> dict[str, Any]:
         return {
             "id": str(entity.id),
-            "amount": entity.amount,
+            "amount": float(entity.amount) if entity.amount is not None else None,
             "createdDate": entity.created_date.isoformat() if entity.created_date else None,
             "isCredit": entity.is_credit,
             "note": entity.note,

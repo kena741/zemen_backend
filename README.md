@@ -47,7 +47,10 @@ uv run python scripts/self_check.py
 uv run pytest
 ```
 
-## Phase 0 routes
+## Phase 0 routes (historical)
+
+This table is the first route set only. The live staging API has 288 paths /
+377 operations (29 Dec 2026). Use `/docs` or `/openapi.json` for the full list.
 
 | Method | Path | Auth |
 |--------|------|------|
@@ -63,17 +66,29 @@ uv run pytest
 | GET | `/api/v1/bookings` | customer profile |
 | GET | `/api/v1/bookings/{id}` | customer or provider owner |
 
+## Telebirr payments
+
+Parity with zemen-web Telebirr (H5 / SuperApp). Configure `TELEBIRR_*` and `API_PUBLIC_URL` (see `.env.example`).
+
+| Method | Path | Auth |
+|--------|------|------|
+| POST | `/api/v1/payments/telebirr/initialize` | Bearer |
+| POST | `/api/v1/payments/telebirr/notify` | public (Telebirr S2S) |
+| POST | `/api/v1/payments/telebirr/verify` | Bearer |
+
+Verify `purpose`: `wallet`, `activation`, `booking`, `tier`, `featured`.
+
 ## Deployment (Cloud Build & Cloud Run)
 
 Automated deployment pipelines following the `zuludine-backend` pattern:
 
-* **Staging Pipeline:** [`cloudbuild-staging.yaml`](file:///home/daniel/zulu-tech/zemen_backend/cloudbuild-staging.yaml)
+* **Staging Pipeline:** [`cloudbuild-staging.yaml`](cloudbuild-staging.yaml)
   * Triggers on staging branch/tag.
   * Runs tests and self-check.
   * Builds and pushes image to Artifact Registry (`backend-staging`).
   * Deploys to Cloud Run service `zemen-service-backend-staging` with `ENVIRONMENT=staging` and `STAGING_DATABASE_URL` from Secret Manager.
 
-* **Production Pipeline:** [`cloudbuild-production.yaml`](file:///home/daniel/zulu-tech/zemen_backend/cloudbuild-production.yaml)
+* **Production Pipeline:** [`cloudbuild-production.yaml`](cloudbuild-production.yaml)
   * Triggers on `main` branch or release tag.
   * Runs tests and self-check.
   * Builds and pushes image to Artifact Registry (`backend-prod`).

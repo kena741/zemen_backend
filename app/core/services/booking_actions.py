@@ -10,17 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.services import booking_service, handyman_service
+from app.domain.booking import PROVIDER_BOOKING_TRANSITIONS
 from app.persistence.sqlalchemy.models import BookedService, ServiceOffer
 
 # Allowed forward transitions for provider-driven flow (non-finance).
 PROVIDER_TRANSITIONS: dict[str, set[str]] = {
+    **PROVIDER_BOOKING_TRANSITIONS,
     "pending": {"accepted", "rejected"},
-    "accepted": {"on_the_way", "in_progress", "hold", "rejected"},
-    "on_the_way": {"in_progress", "hold", "completed"},
-    "in_progress": {"hold", "completed", "pending_extra_payment"},
-    "hold": {"in_progress", "on_the_way", "completed"},
-    "pending_extra_payment": {"pending_approval", "in_progress"},
-    "pending_approval": {"completed"},  # admin_paid stays admin-only
 }
 
 FINANCE_STATUSES = frozenset({"admin_paid", "completed"})  # completed may still need Edge for wallet
@@ -135,7 +131,7 @@ async def cancel_booking(
     booking = await booking_service.get_booking(db, booking_id)
     if booking is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    owns = booking.customer_id == customer_id or booking.customer_user_id == user_id
+    owns = booking.customer_id == customer_id
     if not owns:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     current = (booking.status or "pending").lower()
@@ -150,17 +146,18 @@ async def cancel_booking(
     pending = (
         await db.execute(
             select(ServiceOffer).where(
-                ServiceOffer.booking_id == str(booking.id),
+                ServiceOffer.booking_id == booking.id,
                 ServiceOffer.status == "pending",
             )
         )
     ).scalars().all()
-    if not pending and booking.customer_id is not None:
+    if not pending and booking.customer_id is not None and booking.service_id is not None:
+        customer_ids = [cid for cid in (booking.customer_id, user_id) if cid is not None]
         pending = (
             await db.execute(
                 select(ServiceOffer).where(
-                    ServiceOffer.customer_id.in_([str(booking.customer_id), str(user_id)]),
-                    ServiceOffer.service_id == str(booking.service_id or ""),
+                    ServiceOffer.customer_id.in_(customer_ids),
+                    ServiceOffer.service_id == booking.service_id,
                     ServiceOffer.status == "pending",
                 )
             )

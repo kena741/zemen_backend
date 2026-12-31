@@ -1,198 +1,96 @@
-from typing import Annotated
+"""Shared Mobile Booking router supporting setOrder upserts, detail lookup, and recurring scans."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.schemas.booking import BookingCreate, BookingOut
-from app.api.v1.schemas.booking_actions import (
-    AssignHandymanBody,
-    CancelBookingBody,
-    RejectBookingBody,
-    SetBookingStatusBody,
+from app.api.v1.schemas.booking import (
+    BookingCreate,
+    BookingOut,
 )
-from app.api.v1.schemas.common import Page, PageMeta
-from app.core.security.deps import RequireAuth, RequireCustomer, RequireProvider
-from app.core.services import booking_actions, booking_create, booking_service, profile_service
+from app.core.security.deps import RequireAuth
+from app.core.services.mobile_booking_service import MobileBookingService
+from app.core.services.recurring_booking_service import RecurringBookingService
+from app.persistence.repositories.customer_repo import CustomerRepository
+from app.persistence.repositories.mobile_booking_repo import MobileBookingRepository
+from app.persistence.repositories.provider_repo import ProviderRepository
 from app.persistence.sqlalchemy.deps import get_db
 
-router = APIRouter(prefix="/bookings", tags=["Bookings"])
+router = APIRouter(prefix="/bookings", tags=["Bookings"], include_in_schema=False)
 
 
-@router.get(
-    "",
-    response_model=Page[BookingOut],
-    operation_id="bookings_list_mine_customer",
-    summary="List bookings for the authenticated customer",
-)
-async def list_my_customer_bookings(
-    ctx: RequireCustomer,
+def get_mobile_booking_service(
     db: Annotated[AsyncSession, Depends(get_db)],
-    limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    include_archived: bool = Query(False, alias="includeArchived"),
-) -> Page[BookingOut]:
-    assert ctx.customer_id is not None
-    rows = await booking_service.list_bookings_for_customer(
-        db,
-        ctx.customer_id,
-        include_archived=include_archived,
-        limit=limit,
-        offset=offset,
+) -> MobileBookingService:
+    return MobileBookingService(
+        booking_repo=MobileBookingRepository(db),
+        customer_repo=CustomerRepository(db),
+        provider_repo=ProviderRepository(db),
     )
-    return Page(
-        items=[BookingOut.model_validate(r) for r in rows],
-        meta=PageMeta(limit=limit, offset=offset),
-    )
+
+
+def get_recurring_booking_service(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RecurringBookingService:
+    return RecurringBookingService(session=db)
+
+
+# ======================== Shared Booking Endpoints ========================
 
 
 @router.post(
     "",
     response_model=BookingOut,
     status_code=status.HTTP_201_CREATED,
-    operation_id="bookings_create",
-    summary="Create an unpaid pending booking for the authenticated customer",
+    summary="Create or update booking (`setOrder` endpoint supporting dual casing)",
 )
-async def create_booking(
+async def create_or_update_booking(
     body: BookingCreate,
-    ctx: RequireCustomer,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    ctx: RequireAuth,
+    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
 ) -> BookingOut:
-    assert ctx.customer_id is not None
-    customer = await profile_service.get_customer_by_id(db, ctx.customer_id)
-    if customer is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
-    row = await booking_create.create_customer_booking(
-        db,
-        customer=customer,
-        auth_user_id=ctx.user_id,
-        data=body.model_dump(),
+    primary_role = "customer" if "customer" in ctx.roles else "provider"
+    created = await service.create_or_update_booking(
+        actor_user_id=ctx.user_id,
+        actor_role=primary_role,
+        payload=body.model_dump(exclude_unset=True),
+        actor_customer_id=ctx.customer_id,
+        actor_provider_id=ctx.provider_id,
     )
-    return BookingOut.model_validate(row)
+    return BookingOut.model_validate(created)
 
 
 @router.get(
     "/{booking_id}",
     response_model=BookingOut,
-    operation_id="bookings_get",
-    summary="Get a booking if the caller owns it as customer or provider",
+    summary="Get single booking detail if owned by customer or provider",
 )
-async def get_booking(
+async def get_booking_by_id(
     booking_id: UUID,
     ctx: RequireAuth,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    service: Annotated[MobileBookingService, Depends(get_mobile_booking_service)],
 ) -> BookingOut:
-    row = await booking_service.get_booking(db, booking_id)
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    if not booking_service.actor_can_view_booking(
-        row,
-        user_id=ctx.user_id,
+    primary_role = "admin" if "admin" in ctx.roles else ("customer" if "customer" in ctx.roles else "provider")
+    item = await service.get_booking(
+        booking_id=booking_id,
+        actor_user_id=ctx.user_id,
+        actor_role=primary_role,
         customer_id=ctx.customer_id,
         provider_id=ctx.provider_id,
-    ):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
-    return BookingOut.model_validate(row)
+    )
+    return BookingOut.model_validate(item)
 
 
 @router.post(
-    "/{booking_id}/accept",
-    response_model=BookingOut,
-    operation_id="bookings_accept",
-    summary="Provider accepts a pending booking",
+    "/recurring-cycle-due/scan",
+    summary="Background scan: identify and notify bookings due for their next recurring cycle",
 )
-async def accept_booking(
-    booking_id: UUID,
-    ctx: RequireProvider,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    row = await booking_actions.accept_booking(
-        db, provider_id=ctx.provider_id, booking_id=booking_id
-    )
-    return BookingOut.model_validate(row)
-
-
-@router.post(
-    "/{booking_id}/reject",
-    response_model=BookingOut,
-    operation_id="bookings_reject",
-    summary="Provider rejects a booking (status only — refunds still via Edge until Plan 4)",
-)
-async def reject_booking(
-    booking_id: UUID,
-    body: RejectBookingBody,
-    ctx: RequireProvider,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    row = await booking_actions.reject_booking(
-        db, provider_id=ctx.provider_id, booking_id=booking_id, reason=body.reason
-    )
-    return BookingOut.model_validate(row)
-
-
-@router.post(
-    "/{booking_id}/assign-handyman",
-    response_model=BookingOut,
-    operation_id="bookings_assign_handyman",
-    summary="Assign an owned handyman to a booking",
-)
-async def assign_handyman(
-    booking_id: UUID,
-    body: AssignHandymanBody,
-    ctx: RequireProvider,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    row = await booking_actions.assign_handyman(
-        db,
-        provider_id=ctx.provider_id,
-        booking_id=booking_id,
-        handyman_id=body.handyman_id,
-    )
-    return BookingOut.model_validate(row)
-
-
-@router.post(
-    "/{booking_id}/status",
-    response_model=BookingOut,
-    operation_id="bookings_set_status",
-    summary="Provider status transition (allowlisted; no wallet side effects)",
-)
-async def set_booking_status(
-    booking_id: UUID,
-    body: SetBookingStatusBody,
-    ctx: RequireProvider,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BookingOut:
-    assert ctx.provider_id is not None
-    row = await booking_actions.set_status(
-        db,
-        provider_id=ctx.provider_id,
-        booking_id=booking_id,
-        new_status=body.status,
-    )
-    return BookingOut.model_validate(row)
-
-
-@router.post(
-    "/{booking_id}/cancel",
-    response_model=BookingOut,
-    operation_id="bookings_cancel",
-    summary="Customer cancel (status + pending offers only — refunds stay on Edge until Plan 4)",
-)
-async def cancel_booking(
-    booking_id: UUID,
-    body: CancelBookingBody,
-    ctx: RequireCustomer,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BookingOut:
-    row = await booking_actions.cancel_booking(
-        db,
-        booking_id=booking_id,
-        customer_id=ctx.customer_id,
-        user_id=ctx.user_id,
-        reason=body.reason,
-    )
-    return BookingOut.model_validate(row)
+async def scan_recurring_cycles(
+    recurring: Annotated[RecurringBookingService, Depends(get_recurring_booking_service)],
+) -> dict[str, Any]:
+    count = await recurring.scan_and_notify_due_cycles()
+    return {"status": "ok", "flagged_count": count}

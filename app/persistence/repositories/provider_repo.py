@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 
+from app.core.utils.phone import get_phone_search_variants, normalize_ethiopian_phone
 from app.domain.provider import ProviderDomain
 from app.persistence.repositories.base import BaseRepository
 from app.persistence.sqlalchemy.models.catalog import Service
@@ -49,7 +51,7 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             verified_subcategory_ids=list(entity.verified_subcategory_ids or []),
             signup_source=entity.signup_source,
             profession_id=entity.profession_id,
-            category_id=entity.category_id,
+            category_id=str(entity.category_id) if entity.category_id else None,
             company_license_url=entity.company_license_url,
             company_rejection_reason=entity.company_rejection_reason,
             service_tier_tx_ref=entity.service_tier_tx_ref,
@@ -58,6 +60,121 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
             updated_at=entity.updated_at,
             archived_at=entity.archived_at,
         )
+
+    def to_model(self, domain: ProviderDomain) -> Provider:
+        now = datetime.now(timezone.utc)
+        cat_uuid: UUID | None = None
+        if domain.category_id:
+            try:
+                cat_uuid = UUID(str(domain.category_id))
+            except (ValueError, TypeError):
+                cat_uuid = None
+
+        return Provider(
+            id=domain.id,
+            user_id=domain.user_id,
+            email=domain.email.lower().strip() if domain.email else None,
+            first_name=domain.first_name,
+            last_name=domain.last_name,
+            user_name=domain.user_name,
+            phone_number=domain.phone_number,
+            profile_image=domain.profile_image,
+            banner=domain.banner,
+            address=domain.address,
+            country=domain.country,
+            country_code=domain.country_code or "+251",
+            currency=domain.currency or "ETB",
+            location=domain.location,
+            slug=domain.slug,
+            user_type=domain.user_type or "provider",
+            wallet_amount=Decimal(str(domain.wallet_amount if domain.wallet_amount is not None else "0")),
+            active=domain.active,
+            fcm_token=domain.fcm_token,
+            social_links=domain.social_links if isinstance(domain.social_links, dict) else {},
+            activation_paid=domain.activation_paid,
+            activation_paid_at=domain.activation_paid_at,
+            activation_tx_ref=domain.activation_tx_ref,
+            provider_type=domain.provider_type or "individual",
+            company_verification_status=domain.company_verification_status or "not_submitted",
+            service_tier_max=domain.service_tier_max,
+            service_tier_paid_at=domain.service_tier_paid_at,
+            verified_subcategory_ids=domain.verified_subcategory_ids,
+            signup_source=domain.signup_source or "mobile",
+            profession_id=domain.profession_id,
+            category_id=cat_uuid,
+            company_license_url=domain.company_license_url,
+            company_rejection_reason=domain.company_rejection_reason,
+            service_tier_tx_ref=domain.service_tier_tx_ref,
+            admin_note=domain.admin_note,
+            created_at=domain.created_at or now,
+            updated_at=domain.updated_at or now,
+            archived_at=domain.archived_at,
+        )
+
+    async def get_by_id_for_update(self, provider_id: UUID) -> ProviderDomain | None:
+        """Fetch and row-lock a provider inside the active transaction."""
+        stmt = select(self.model).where(self.model.id == provider_id).with_for_update()
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
+    async def get_by_user_id(self, user_id: UUID) -> ProviderDomain | None:
+        stmt = (
+            select(self.model)
+            .where(self.model.user_id == user_id)
+            .where(self.model.archived_at.is_(None))
+        )
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
+    async def get_by_phone(self, phone: str) -> ProviderDomain | None:
+        variants = get_phone_search_variants(phone)
+        stmt = (
+            select(self.model)
+            .where(self.model.phone_number.in_(variants))
+            .where(self.model.archived_at.is_(None))
+        )
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        return self.to_domain(entity) if entity else None
+
+    async def create_provider(self, domain: ProviderDomain) -> ProviderDomain:
+        entity = self.to_model(domain)
+        self.session.add(entity)
+        await self.session.flush()
+        return self.to_domain(entity)
+
+    async def update_fcm_token(self, provider_id: UUID, fcm_token: str) -> bool:
+        stmt = (
+            update(self.model)
+            .where(self.model.id == provider_id)
+            .where(self.model.archived_at.is_(None))
+            .values(fcm_token=fcm_token, updated_at=datetime.now(timezone.utc))
+            .returning(self.model.id)
+        )
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        return res.scalar_one_or_none() is not None
+
+    async def update_provider(self, provider_id: UUID, values: dict[str, Any]) -> ProviderDomain | None:
+        clean = {k: v for k, v in values.items() if hasattr(self.model, k) and v is not None}
+        if "wallet_amount" in clean:
+            clean["wallet_amount"] = Decimal(str(clean["wallet_amount"]))
+        if "phone_number" in clean:
+            clean["phone_number"] = normalize_ethiopian_phone(clean["phone_number"])
+        clean["updated_at"] = datetime.now(timezone.utc)
+        stmt = (
+            update(self.model)
+            .where(self.model.id == provider_id)
+            .where(self.model.archived_at.is_(None))
+            .values(**clean)
+            .returning(self.model)
+        )
+        res = await self.session.execute(stmt)
+        await self.session.flush()
+        updated = res.scalar_one_or_none()
+        return self.to_domain(updated) if updated else None
 
     async def list_providers(
         self,
@@ -94,6 +211,13 @@ class ProviderRepository(BaseRepository[Provider, ProviderDomain]):
         )
         res = await self.session.execute(stmt)
         updated = res.scalar_one_or_none()
+        if updated is not None and should_archive:
+            await self.session.execute(
+                update(Service)
+                .where(Service.provider_id == provider_id)
+                .values(status=False, active=False)
+            )
+        await self.session.flush()
         return self.to_domain(updated) if updated else None
 
     async def count_services_by_provider(self) -> dict[str, int]:

@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.api.v1.schemas.enums import CompanyVerificationStatus
 
 
 class CreateProviderRequest(BaseModel):
@@ -18,6 +20,14 @@ class CreateProviderRequest(BaseModel):
     phone: str | None = Field(default=None, alias="phoneNumber")
     country_code: str | None = Field(default="+251", alias="countryCode")
     password: str | None = None
+    admin_note: str | None = Field(default=None, alias="adminNote")
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class UpdateProviderProfileRequest(BaseModel):
@@ -33,10 +43,12 @@ class UpdateProviderProfileRequest(BaseModel):
     profile_bio: str | None = Field(default=None, alias="profileBio")
     company_name: str | None = Field(default=None, alias="companyName")
     country_code: str | None = Field(default=None, alias="countryCode")
-    admin_note: str | None = None
+    admin_note: str | None = Field(default=None, alias="adminNote")
 
 
 class ArchiveProviderRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     action: Literal["archive", "restore"]
 
 
@@ -65,7 +77,9 @@ class PatchCompanyProfileRequest(BaseModel):
     founded: str | None = None
     profile_bio: str | None = Field(default=None, alias="profileBio")
     banner_image: str | None = Field(default=None, alias="bannerImage")
-    company_verification_status: str | None = Field(default=None, alias="companyVerificationStatus")
+    company_verification_status: CompanyVerificationStatus | None = Field(
+        default=None, alias="companyVerificationStatus"
+    )
     company_license_url: str | None = Field(default=None, alias="companyLicenseUrl")
     company_rejection_reason: str | None = Field(default=None, alias="companyRejectionReason")
 
@@ -73,22 +87,39 @@ class PatchCompanyProfileRequest(BaseModel):
 class LogPastHireRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    customer_id: UUID | None = None
-    service_id: UUID | None = None
+    customer_id: UUID | None = Field(default=None, alias="customerId")
+    service_id: UUID | None = Field(default=None, alias="serviceId")
     booking_date: datetime = Field(alias="bookingDate")
     amount: float
     note: str | None = None
-    admin_note: str | None = None
+    admin_note: str | None = Field(default=None, alias="adminNote")
 
 
 class UpdateHireNoteRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    booking_id: UUID
-    admin_note: str | None = None
+    booking_id: UUID = Field(alias="bookingId")
+    admin_note: str | None = Field(default=None, alias="adminNote")
 
 
 class SendDocumentDeliveryRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    document_id: UUID = Field(alias="documentId")
+    delivery_type: Literal["keep_digital", "signature_required"] = Field(
+        default="keep_digital",
+        alias="deliveryType",
+    )
+    note: str | None = None
+
+
+class RejectDocumentDeliveryRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rejection_reason: str = Field(alias="rejectionReason", min_length=1)
+
+
+class CreateDocumentRequestBody(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     document_id: UUID = Field(alias="documentId")
@@ -96,6 +127,8 @@ class SendDocumentDeliveryRequest(BaseModel):
 
 
 class SendProviderPushRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     title: str
     body: str
     route: str | None = None

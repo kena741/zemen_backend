@@ -166,6 +166,7 @@ class ProviderBookingHistoryItemResponse(BaseModel):
     booking_date: datetime = Field(serialization_alias="bookingDate")
     customer_id: UUID | None = Field(default=None, serialization_alias="customerId")
     customer_name: str = Field(serialization_alias="customerName")
+    hire_stage: str | None = Field(default=None, serialization_alias="hireStage")
     hired_before: bool = Field(default=False, serialization_alias="hiredBefore")
     prior_completed_count: int = Field(default=0, serialization_alias="priorCompletedCount")
     is_past_hire: bool = Field(default=False, serialization_alias="isPastHire")

@@ -363,6 +363,7 @@ class CustomerAdminService:
                 booking_date=e.booking_date,
                 customer_id=e.customer_id,
                 customer_name=customer.full_name,
+                hire_stage=e.hire_stage,
                 note=e.description,
                 follow_up=e.admin_note,
             )

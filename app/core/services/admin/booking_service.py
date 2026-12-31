@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -444,10 +444,81 @@ class BookingAdminService:
         provider_id: UUID | None = None,
         customer_id: UUID | None = None,
         clearance_meta: dict[str, Any] | None = None,
+        admin_commission: float | None = None,
+        hire_stage: str | None = None,
+        testing_started_at: datetime | None = None,
+        testing_ends_at: datetime | None = None,
+        admin_note: str | None = None,
         ctx: AdminContext | None = None,
     ) -> BookingDetailDomain:
         booking = await self.get_booking(booking_id)
         values: dict[str, Any] = {}
+
+        if admin_commission is not None:
+            if admin_commission < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="adminCommission cannot be negative",
+                )
+            values["admin_commission"] = Decimal(str(admin_commission))
+
+        if hire_stage is not None:
+            if hire_stage not in {"upcoming", "testing", "hired", "cancelled"}:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="hireStage must be one of: upcoming, testing, hired, cancelled",
+                )
+            values["hire_stage"] = hire_stage
+            if hire_stage == "cancelled":
+                current_stage = booking.hire_stage
+                values["hire_cancelled_from"] = (
+                    current_stage
+                    if current_stage in {"upcoming", "testing", "hired"}
+                    else "upcoming"
+                )
+
+        testing_start = testing_started_at or booking.testing_started_at
+        testing_end = testing_ends_at or booking.testing_ends_at
+        if hire_stage == "testing":
+            now = datetime.now(timezone.utc)
+            if testing_start is None and testing_end is None:
+                testing_start = now
+                testing_end = now + timedelta(days=2)
+            elif testing_start is None:
+                testing_start = testing_end - timedelta(days=2)
+            elif testing_end is None:
+                testing_end = testing_start + timedelta(days=2)
+        if testing_started_at is not None:
+            values["testing_started_at"] = testing_start
+        if testing_ends_at is not None:
+            values["testing_ends_at"] = testing_end
+        if hire_stage == "testing":
+            if values.get("testing_started_at") is None and booking.testing_started_at is None:
+                values["testing_started_at"] = testing_start
+            if values.get("testing_ends_at") is None and booking.testing_ends_at is None:
+                values["testing_ends_at"] = testing_end
+        if testing_start is not None and testing_end is not None:
+            start_cmp = (
+                testing_start.replace(tzinfo=timezone.utc)
+                if testing_start.tzinfo is None
+                else testing_start
+            )
+            end_cmp = (
+                testing_end.replace(tzinfo=timezone.utc)
+                if testing_end.tzinfo is None
+                else testing_end
+            )
+            if end_cmp < start_cmp:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="testingEndsAt must be on or after testingStartedAt",
+                )
+
+        if admin_note is not None:
+            note = admin_note.strip()
+            if note:
+                previous_note = (booking.admin_note or "").strip()
+                values["admin_note"] = f"{previous_note}\n{note}" if previous_note else note
 
         if provider_id is not None and provider_id != booking.provider_id:
             provider = await self.provider_repo.get_by_id(provider_id)

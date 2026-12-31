@@ -381,6 +381,35 @@ def test_patch_booking_clearance_endpoint(api_client, super_admin_context):
         assert res.json()["data"]["clearanceMeta"]["platformFee"] == 1000.0
 
 
+def test_patch_booking_hire_stage_and_note_endpoint(api_client, super_admin_context):
+    booking_id = uuid4()
+    mock_b = BookingDetailDomain(
+        id=booking_id,
+        provider_id=uuid4(),
+        customer_id=uuid4(),
+        hire_stage="hired",
+        admin_note="dec 19",
+    )
+
+    with patch("app.api.v1.routers.admin.bookings._get_booking_service") as mock_get_svc:
+        mock_svc = mock_get_svc.return_value
+        mock_svc.patch_booking = AsyncMock(return_value=mock_b)
+
+        db = ApiTestDbSession()
+        client = api_client(admin_context=super_admin_context, db_session=db)
+        res = client.patch(
+            f"/api/v1/admin/bookings/{booking_id}",
+            json={"hireStage": "hired", "adminNote": "dec 19"},
+        )
+
+        assert res.status_code == 200
+        kwargs = mock_svc.patch_booking.await_args.kwargs
+        assert kwargs["hire_stage"] == "hired"
+        assert kwargs["admin_note"] == "dec 19"
+        assert res.json()["data"]["hireStage"] == "hired"
+        assert res.json()["data"]["adminNote"] == "dec 19"
+
+
 def test_booking_documents_endpoints(api_client, super_admin_context):
     booking_id = uuid4()
     doc_id = uuid4()

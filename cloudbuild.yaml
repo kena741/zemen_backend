@@ -92,6 +92,9 @@ steps:
       - --image=europe-west4-docker.pkg.dev/$PROJECT_ID/zemen-service-backend/backend:$SHORT_SHA
       - --region=europe-west4
       - --project=$PROJECT_ID
+      - --network=default
+      - --subnet=default
+      - --vpc-egress=all-traffic
       - --quiet
     waitFor: ["push-image"]
 

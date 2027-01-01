@@ -103,6 +103,9 @@ steps:
           --project "${PROJECT_ID}" \
           --platform managed \
           --port 8080 \
+          --network default \
+          --subnet default \
+          --vpc-egress all-traffic \
           --quiet \
           --set-env-vars "ENVIRONMENT=production,TELEGRAM_AUTO_REGISTER_WEBHOOK=true,SMS_PROVIDER=afromessage,AFRO_SMS_SENDER_NAME=Zemen Serv,AFRO_SMS_IDENTIFIER_ID=e80ad9d8-adf3-463f-80f4-7c4b39f7f164,PAYMENTS_WRITES_ENABLED=true,TELEBIRR_ENVIRONMENT=production,TELEBIRR_VERIFY_SSL=false" \
           --set-secrets=PRODUCTION_DATABASE_URL=PRODUCTION_DATABASE_URL:latest \

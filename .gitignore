@@ -17,3 +17,4 @@ media/
 .cursor/
 uvicorn.log*
 inventory/
+scripts/migration/state/

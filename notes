@@ -1,0 +1,54 @@
+- prepayment percent is returning null
+- custom price allowed so why the type and pricing type is fixed ?
+
+
+
+
+
+
+
+- the customer booking as small information input like date, time, desciption, address
+- 
+
+
+
+
+- adding firebase configration --------------   Done
+- updating the check-phone endpoint ---------   Done
+- check the wallet endpoints   -------------    
+- check the overall system flow
+- otp verification should not be send if the account exists
+- account deletion issue   -----------------    Done
+- add notification on bookings  -------------   Done
+- on booking cancel we need to refund -------   
+- add note to admin customer create endpoint -- Done
+- migrating supabase data to postgres backend -- D
+- lets add sms on booking notifications ------  Done
+- cross check on the booking flow specially on the payment  --- 
+- we need to migrate the image and file storage to our current GCP -----  Done
+- check activation payment updates the provider subscription status  ---- Done
+- add setting filter mechanism   -------   Done
+- archived provider the booking should not be visible------- Done
+- add customer document endpoint
+- check the setting update endpoint --------  
+- check the telebirr   ---------------    
+
+
+
+
+
+*Daily report 31/12/2026*
+
+*Done*
+- Completed and verified endpoints (`POST /api/upload-session`, `POST /api/upload-verify`), GCS metadata/verification helpers, and API documentation (`docs/direct-gcs-upload.md`)
+- Verified direct-to-GCS test coverage across consent, gateway routing, and GCS archive unit/handler tests
+- Reviewed GCS bucket CORS setup and shared deployment details for `avatarx-health-vitals-v2`
+
+*In progress*
+- Supporting running the model pipeline (`result.json` + Google Sheets) after direct GCS upload verification (`run_analysis: true` via `run_gcs_detached_job`)
+
+*To be done*
+- Finalize the model processing and deploy
+
+*Blocker*
+- None

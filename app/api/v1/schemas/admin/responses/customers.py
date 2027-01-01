@@ -27,6 +27,9 @@ class CustomerItemResponse(BaseModel):
     wallet_amount: float = Field(default=0.0, serialization_alias="walletAmount")
     active: bool | None = True
     slug: str | None = None
+    address: Any | None = None
+    default_address: Any | None = Field(default=None, serialization_alias="defaultAddress")
+    customer_addresses: Any | None = Field(default=None, serialization_alias="customerAddresses")
     signup_source: str | None = Field(default=None, serialization_alias="signupSource")
     admin_note: str | None = Field(default=None, serialization_alias="adminNote")
     created_at: datetime | None = Field(default=None, serialization_alias="createdAt")

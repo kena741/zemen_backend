@@ -68,3 +68,32 @@ def test_resolve_booker_customer(api_client, super_admin_context):
     assert res.json()["firstName"] == "Admin"
     assert res.json()["email"] == "admin-booker@lolelink.com"
 
+
+def test_get_customer_includes_address_fields(api_client, super_admin_context):
+    now = datetime.now(timezone.utc)
+    cid = uuid4()
+    mock_c = Customer(
+        id=cid,
+        user_id=uuid4(),
+        first_name="Yasmin",
+        last_name="Yasin",
+        phone="+251911240399",
+        email="251911240399@phone.zemen.app",
+        address="welo sefer",
+        default_address={"address": "welo sefer", "isDefault": True},
+        customer_addresses=[{"address": "welo sefer", "isDefault": True}],
+        active=True,
+        wallet_amount=Decimal("0.0"),
+        created_at=now,
+        updated_at=now,
+    )
+    db = ApiTestDbSession(scalar_return=mock_c, scalars_return=[])
+
+    client = api_client(admin_context=super_admin_context, db_session=db)
+    res = client.get(f"/api/v1/admin/customers/{cid}")
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["address"] == "welo sefer"
+    assert data["defaultAddress"] == {"address": "welo sefer", "isDefault": True}
+    assert data["customerAddresses"] == [{"address": "welo sefer", "isDefault": True}]
+
